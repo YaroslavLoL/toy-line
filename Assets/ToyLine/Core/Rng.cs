@@ -23,6 +23,19 @@ namespace ToyLine.Core
             NextUInt();
         }
 
+        /// <summary>The generator's internal state, so a run snapshot can store it (<see cref="FromState"/>).</summary>
+        public ulong State { get { return _state; } }
+        public ulong Increment { get { return _inc; } }
+
+        /// <summary>A generator that continues exactly where the one with this <see cref="State"/> and <see cref="Increment"/> was.</summary>
+        public static Rng FromState(ulong state, ulong increment)
+        {
+            var rng = new Rng();
+            rng._state = state;
+            rng._inc = increment;
+            return rng;
+        }
+
         public uint NextUInt()
         {
             ulong old = _state;

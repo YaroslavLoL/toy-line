@@ -8,6 +8,8 @@ namespace ToyLine.Core
         ScrapToy,
         MoveToy,
         Ready,
+        /// <summary>The player has left an online run (sent by the host only).</summary>
+        Leave,
     }
 
     public enum PlaceTarget
@@ -75,6 +77,15 @@ namespace ToyLine.Core
             return new Command { Type = CommandType.Ready, Player = player, Ready = ready };
         }
 
+        /// <summary>
+        /// The player left an online run: their hand is lost, their frames freeze, they no longer count for "everyone is
+        /// Ready", and their toys stay and fight. Only the host sends it, and only in Build.
+        /// </summary>
+        public static Command Leave(int player)
+        {
+            return new Command { Type = CommandType.Leave, Player = player };
+        }
+
         public Command Clone()
         {
             return (Command)MemberwiseClone();
@@ -92,6 +103,7 @@ namespace ToyLine.Core
                 case CommandType.Scrap: return "P" + Player + " Scrap";
                 case CommandType.ScrapToy: return "P" + Player + " ScrapToy " + ToyId;
                 case CommandType.MoveToy: return "P" + Player + " MoveToy " + ToyId + " (" + X + "," + Y + ")";
+                case CommandType.Leave: return "P" + Player + " Leave";
                 default: return "P" + Player + " Ready " + Ready;
             }
         }

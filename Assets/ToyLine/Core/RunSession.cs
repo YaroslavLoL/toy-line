@@ -66,6 +66,8 @@ namespace ToyLine.Core
         public int HandInstanceId;
         public Frame[] Frames;
         public bool Ready;
+        /// <summary>Left an online run (<see cref="CommandType.Leave"/>): frames frozen, toys still fight.</summary>
+        public bool Left;
     }
 
     public sealed class Toy
@@ -130,7 +132,7 @@ namespace ToyLine.Core
     /// <see cref="ContinueAfterBattle"/>, and everything random comes from streams derived from the seed and the round,
     /// so the seed, the player count and the command log reproduce the run exactly (<see cref="Replay"/>).
     /// </summary>
-    public sealed class RunSession
+    public sealed partial class RunSession
     {
         public const int BeltStream = 0xBE17;
         public const int ArmyStream = 0xA2A7;
@@ -149,6 +151,8 @@ namespace ToyLine.Core
         private Rng _beltRng;
         private int _nextInstanceId = 1;
         private int _nextToyId = 1;
+        /// <summary>The toys as they went into <see cref="LastBattle"/> (copies), so a snapshot can rebuild it.</summary>
+        private List<Toy> _battleToys;
 
         public RunSession(ulong seed, int players, BalanceConfig cfg, PartCatalog catalog)
         {
@@ -259,6 +263,7 @@ namespace ToyLine.Core
             if (Phase != Phase.Build) return CommandResult.Reject("not in Build");
             if (c.Player < 0 || c.Player >= PlayerCount) return CommandResult.Reject("no such player");
             var p = _players[c.Player];
+            if (p.Left) return CommandResult.Reject("player left");
             switch (c.Type)
             {
                 case CommandType.Grab: return Grab(p, c);
@@ -280,6 +285,12 @@ namespace ToyLine.Core
                 case CommandType.Ready:
                     if (p.Ready == c.Ready) return CommandResult.Reject("unchanged");
                     p.Ready = c.Ready;
+                    return CommandResult.Ok;
+                case CommandType.Leave:
+                    p.Left = true;
+                    p.Hand = default(PartStack);
+                    p.HandInstanceId = 0;
+                    p.Ready = false;
                     return CommandResult.Ok;
                 default: return CommandResult.Reject("unknown command");
             }
@@ -307,6 +318,7 @@ namespace ToyLine.Core
             if (c.Target == PlaceTarget.Frame)
             {
                 if (c.FramePlayer < 0 || c.FramePlayer >= PlayerCount) return CommandResult.Reject("no such player");
+                if (_players[c.FramePlayer].Left) return CommandResult.Reject("player left");
                 var frames = _players[c.FramePlayer].Frames;
                 if (c.Frame < 0 || c.Frame >= frames.Length) return CommandResult.Reject("no such frame");
                 frame = frames[c.Frame];
@@ -364,12 +376,16 @@ namespace ToyLine.Core
             else toy.Tool = part;
         }
 
-        /// <summary>Every full frame whose owner is under the toy limit becomes a toy; frames are visited player by player.</summary>
+        /// <summary>
+        /// Every full frame whose owner is under the toy limit becomes a toy; frames are visited player by player.
+        /// A player who left keeps their frames as they are (frozen).
+        /// </summary>
         private void Assemble()
         {
             int limit = ToyLimit;
             foreach (var p in _players)
             {
+                if (p.Left) continue;
                 foreach (var frame in p.Frames)
                 {
                     if (!frame.IsFull || ToysOf(p.Index) >= limit) continue;
@@ -410,7 +426,7 @@ namespace ToyLine.Core
             if (BuildTick % _cfg.SpawnIntervalTicks(PlayerCount) == 0) Spawn();
             BuildTick++;
 
-            bool allReady = _players.All(p => p.Ready);
+            bool allReady = _players.All(p => p.Ready || p.Left);
             if (BuildTick >= _cfg.Build.Ticks || (allReady && BuildTick >= _cfg.Build.ReadyMinTicks)) EndBuild();
         }
 
@@ -460,12 +476,11 @@ namespace ToyLine.Core
             _belt.Clear();
 
             var toys = _toys.OrderBy(t => t.ToyId).ToList();
+            _battleToys = toys.Select(CopyToy).ToList();
+            LastBattle = Battle(Round, toys);
+            var result = LastBattle.Result;
+            var army = LastBattle.Army;
             var synergy = SynergyLevels.Of(toys.Select(t => t.Parts), _cfg.Synergy);
-            var team = toys.Select(t => BattleUnit.FromToy(t.Parts, synergy, _cfg, t.X, t.Y, t.ToyId)).ToList();
-            var rng = new Rng(Rng.Derive(Seed, Round, ArmyStream));
-            var army = ArmyGenerator.Generate(Round, PlayerCount, _cfg, _catalog, ref rng);
-            var result = BattleSim.Run(team, army.Units, _cfg);
-            LastBattle = new BattleReport { Round = Round, Army = army, Team = team, Result = result };
 
             bool won = result.TeamWon;
             if (!won) Lives--;
@@ -489,6 +504,22 @@ namespace ToyLine.Core
             if (Lives <= 0) Phase = Phase.Lost;
             else if (Round >= _cfg.Rounds) Phase = won ? Phase.Won : Phase.Lost;
             else Phase = Phase.Battle;
+        }
+
+        /// <summary>The battle of <paramref name="round"/> for these toys (ordered by id): army from the seed, then the simulation.</summary>
+        private BattleReport Battle(int round, List<Toy> toys)
+        {
+            var synergy = SynergyLevels.Of(toys.Select(t => t.Parts), _cfg.Synergy);
+            var team = toys.Select(t => BattleUnit.FromToy(t.Parts, synergy, _cfg, t.X, t.Y, t.ToyId)).ToList();
+            var rng = new Rng(Rng.Derive(Seed, round, ArmyStream));
+            var army = ArmyGenerator.Generate(round, PlayerCount, _cfg, _catalog, ref rng);
+            var result = BattleSim.Run(team, army.Units, _cfg);
+            return new BattleReport { Round = round, Army = army, Team = team, Result = result };
+        }
+
+        private static Toy CopyToy(Toy t)
+        {
+            return new Toy { ToyId = t.ToyId, Owner = t.Owner, Parts = new ToyBlueprint(t.Parts.Head, t.Parts.Body, t.Parts.Tool), X = t.X, Y = t.Y };
         }
 
         // ---------------------------------------------------------------- replay and hashing
@@ -543,6 +574,7 @@ namespace ToyLine.Core
                 h = Mix(h, p.Hand);
                 h = BattleSim.Mix(h, p.HandInstanceId);
                 h = BattleSim.Mix(h, p.Ready ? 1 : 0);
+                h = BattleSim.Mix(h, p.Left ? 1 : 0);
                 foreach (var f in p.Frames)
                 {
                     h = Mix(h, f.Head);
