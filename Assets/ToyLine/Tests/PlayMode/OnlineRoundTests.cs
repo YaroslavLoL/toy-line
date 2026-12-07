@@ -106,7 +106,14 @@ namespace ToyLine.Game.Tests
         {
             var session = new HostSession(Data, _net.CreateEnd("host"), "Host");
             _router.Begin(session);
-            var clients = Enumerable.Range(1, 3).Select(i => HeadlessClient("Bot " + i)).ToList();
+            // One at a time, so "Bot n" is player n (with jitter, Hellos sent together arrive in any order).
+            var clients = new List<NetClient>();
+            for (int i = 1; i <= 3; i++)
+            {
+                var c = HeadlessClient("Bot " + i);
+                clients.Add(c);
+                yield return Until(() => c.State == ClientState.Lobby, 5f, "Bot " + i + " in");
+            }
             yield return Until(() => clients.All(c => c.State == ClientState.Lobby) && session.Players.Count == 4, 5f, "lobby of 4");
             Assert.AreSame(_router.Lobby, _router.Active);
             Assert.IsFalse(_router.Lobby.StartButton.interactable);
