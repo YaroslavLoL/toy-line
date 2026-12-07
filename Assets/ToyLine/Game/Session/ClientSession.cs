@@ -31,8 +31,14 @@ namespace ToyLine.Game
             _prediction.Refused += (c, r) => { if (r.Reason != "snatched") Feedback(HandFeedback.Refused); };
             _prediction.Snatched += c => Feedback(HandFeedback.Snatched);
             _pacer = new StepPacer(data.Balance.TicksPerSecond);
+            Address = address;
             Net.Connect(address);
         }
+
+        private bool _joined;
+
+        /// <summary>The address typed to join (for "Connecting to …" and errors).</summary>
+        public string Address { get; private set; }
 
         public NetClient Net { get; private set; }
         public ITransport Transport { get; private set; }
@@ -48,7 +54,7 @@ namespace ToyLine.Game
                 switch (Net.State)
                 {
                     case ClientState.Running: return SessionState.Run;
-                    case ClientState.Connecting:
+                    case ClientState.Connecting: return SessionState.Connecting;
                     case ClientState.Lobby: return SessionState.Lobby;
                     default: return SessionState.Ended;
                 }
@@ -69,6 +75,15 @@ namespace ToyLine.Game
 
         public override bool HostLeft { get { return Net.State == ClientState.HostLeft; } }
 
+        public override string JoinError
+        {
+            get
+            {
+                if (_joined || (Net.State != ClientState.Rejected && Net.State != ClientState.Failed)) return null;
+                return JoinErrors.Describe(Net.State, Net.Reason, Address);
+            }
+        }
+
         public override int LocalPlayer { get { return Net.Player; } }
         public override bool Online { get { return true; } }
         public override bool IsHost { get { return false; } }
@@ -82,6 +97,7 @@ namespace ToyLine.Game
         public override void Update(float dt)
         {
             Net.Update(NowMs);
+            if (Net.State == ClientState.Lobby || Net.State == ClientState.Running) _joined = true;
             if (Net.State != ClientState.Running || Run == null) return;
             if (Run.Phase != Phase.Build)
             {

@@ -112,14 +112,78 @@ namespace ToyLine.Core.Net
         public void Listen()
         {
             if (_listener != null) return;
-            var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            // A host restarted right away may find its port held by the last run's closed connections (not on
-            // Windows, where this option would let two hosts share a port).
-            if (Environment.OSVersion.Platform != PlatformID.Win32NT) s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            s.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, _port));
-            s.Listen(8);
+            Socket s;
+            try
+            {
+                s = Bind(false);
+            }
+            catch (SocketException e)
+            {
+                // A host restarted right away finds its port held by the last game's closed connections (TIME_WAIT);
+                // address reuse lets it bind then. It is not set up front: on Linux and macOS .NET and Mono also turn
+                // on SO_REUSEPORT with it, which would let a second host listen on a live host's port and split the
+                // connections between them. So it is used only when nothing answers on the port. Windows binds over
+                // closed connections without it, and there the option would allow the sharing.
+                if (e.SocketErrorCode != SocketError.AddressAlreadyInUse || _port == 0 || Environment.OSVersion.Platform == PlatformID.Win32NT || SomeoneListens(_port)) throw;
+                s = Bind(true);
+            }
             s.Blocking = false;
             _listener = s;
+        }
+
+        private Socket Bind(bool reuseAddress)
+        {
+            var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                if (reuseAddress) s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                s.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, _port));
+                s.Listen(8);
+                return s;
+            }
+            catch (SocketException)
+            {
+                s.Close();
+                throw;
+            }
+        }
+
+        /// <summary>A program accepts connections on this port of this machine (a connect to 127.0.0.1 succeeds).</summary>
+        private static bool SomeoneListens(int port)
+        {
+            using (var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                try
+                {
+                    probe.Connect(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port));
+                    return true;
+                }
+                catch (SocketException)
+                {
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// This machine's address on its network, for friends to type (the interface of the default route; no packet
+        /// is sent). "127.0.0.1" when there is no network.
+        /// </summary>
+        public static string LanAddress()
+        {
+            try
+            {
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                {
+                    s.Connect(new System.Net.IPEndPoint(System.Net.IPAddress.Parse("8.8.8.8"), 53));
+                    var local = ((System.Net.IPEndPoint)s.LocalEndPoint).Address;
+                    if (!local.Equals(System.Net.IPAddress.Any)) return local.ToString();
+                }
+            }
+            catch (SocketException)
+            {
+            }
+            return "127.0.0.1";
         }
 
         public void Connect(string address)

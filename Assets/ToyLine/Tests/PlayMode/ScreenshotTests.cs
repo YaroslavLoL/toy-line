@@ -1,7 +1,9 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using ToyLine.Core;
+using ToyLine.Core.Net;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -11,7 +13,8 @@ namespace ToyLine.Game.Tests
     /// <summary>
     /// M0-T9 <c>ScreenshotTour</c>: menu, Build, battle and the end of a run, captured at 1920×1080 and 1280×800 into
     /// <c>Build/Screens/</c> (not committed). The UI renders through the main camera (Screen Space – Camera), so a
-    /// RenderTexture on the camera captures any resolution in batchmode.
+    /// RenderTexture on the camera captures any resolution in batchmode. M1-T7 <c>ScreenshotTourOnline</c>: a lobby of
+    /// 4 hosted over TCP on this machine, and a round with 4 benches and the others' cursors.
     /// </summary>
     public class ScreenshotTests
     {
@@ -81,6 +84,95 @@ namespace ToyLine.Game.Tests
             Assert.AreSame(_router.End, _router.Active);
             _router.GameSpeed = 0f;
             yield return CaptureAll("4-end");
+        }
+
+        [UnityTest]
+        public IEnumerator ScreenshotTourOnline()
+        {
+            Directory.CreateDirectory(ScreensDir);
+            var data = _router.Data;
+            var pump = new GameObject("Peers").AddComponent<PeerPump>();
+            var ends = new List<TcpTransport>();
+            try
+            {
+                _router.Menu.HostPort = 0;
+                _router.Menu.HostButton.onClick.Invoke();
+                var host = (HostSession)_router.Session;
+                int port = ((TcpTransport)host.Transport).LocalPort;
+                var clients = new List<NetClient>();
+                for (int i = 0; i < 3; i++)
+                {
+                    var end = new TcpTransport();
+                    ends.Add(end);
+                    var c = new NetClient(end, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), "");
+                    c.Connect("127.0.0.1:" + port);
+                    pump.Each += (dt, now) => c.Update(now);
+                    clients.Add(c);
+                    yield return Until(() => c.State == ClientState.Lobby, "player " + (i + 2) + " in the lobby");
+                }
+                clients[0].SetLobbyReady(true);
+                clients[1].SetLobbyReady(true);
+                yield return Until(() => host.Players.Count == 4 && host.Players[1].Ready && host.Players[2].Ready, "two ready");
+                yield return CaptureAll("5-lobby");
+
+                // Everyone plays a bot for a few seconds of Build, the clients show where their mouse is.
+                clients[2].SetLobbyReady(true);
+                yield return Until(() => host.CanStart, "everyone ready");
+                foreach (var c in clients)
+                {
+                    var client = c;
+                    var bot = new BotDriver(BotRunner.Team("greedy", 4, 7)[0], client.Player, 7);
+                    client.BeforeStep += () =>
+                    {
+                        var cmd = bot.Next(client.Run);
+                        if (cmd != null) client.Send(cmd);
+                    };
+                }
+                var hostBot = new BotDriver(BotRunner.Team("greedy", 4, 7)[0], 0, 7);
+                host.Net.BeforeTick += () =>
+                {
+                    var cmd = hostBot.Next(host.Run);
+                    if (cmd != null) host.Send(cmd);
+                };
+                int frame = 0;
+                pump.Each += (dt, now) =>
+                {
+                    frame++;
+                    foreach (var c in clients)
+                    {
+                        if (c.State != ClientState.Running) continue;
+                        var hand = c.Run.Players[c.Player].Hand;
+                        float wave = Mathf.Sin((frame + 40 * c.Player) * 0.05f);
+                        c.SendCursor(260 + 420 * c.Player, (int)(420 + 140 * wave), hand.IsEmpty ? null : hand.Def.Id, hand.Stars);
+                    }
+                };
+                _router.Lobby.StartButton.onClick.Invoke();
+                yield return Until(() => _router.Active == _router.Round, "round 1");
+                _router.GameSpeed = 4f;
+                float until = Time.time + 8f;
+                while (Time.time < until && host.Run.Phase == Phase.Build) yield return null;
+                _router.GameSpeed = 0f;
+                yield return Until(() => _router.Round.Cursors.Visible == 3, "three cursors");
+                yield return new WaitForSecondsRealtime(0.3f); // the cursors settle
+                yield return CaptureAll("6-round-4-players");
+            }
+            finally
+            {
+                _router.GameSpeed = 1f;
+                _router.ToMenu();
+                foreach (var end in ends) end.Shutdown();
+                Object.Destroy(pump);
+            }
+        }
+
+        private static IEnumerator Until(System.Func<bool> done, string what)
+        {
+            float end = Time.realtimeSinceStartup + 10f;
+            while (!done())
+            {
+                if (Time.realtimeSinceStartup > end) Assert.Fail("Timed out: " + what);
+                yield return null;
+            }
         }
 
         private void Give(string id, int stars, int frame)

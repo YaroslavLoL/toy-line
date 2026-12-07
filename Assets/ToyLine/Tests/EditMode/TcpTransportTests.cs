@@ -158,6 +158,59 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
+        public void ASecondHostOnTheSamePort_FailsToListen_AndTheFirstStillWorks()
+        {
+            var host = Host();
+            var second = new TcpTransport(host.LocalPort);
+            _open.Add(second);
+            var e = Assert.Throws<SocketException>(second.Listen);
+            Assert.AreEqual(SocketError.AddressAlreadyInUse, e.SocketErrorCode);
+            Assert.AreEqual(0, second.LocalPort, "nothing left open");
+
+            // Every connection still reaches the first host (none is handed to a second listener).
+            var ev = new Dictionary<TcpTransport, List<TransportEvent>>();
+            for (int i = 0; i < 6; i++)
+            {
+                var client = Client(host);
+                PumpUntil(() => Of(ev, client).Any(x => x.Type == TransportEventType.Connected), ev, host, client);
+                client.Send(Transports.HostPeer, "hi " + i, true);
+                PumpUntil(() => Of(ev, host).Any(x => x.Type == TransportEventType.Message && x.Text == "hi " + i), ev, host, client);
+            }
+        }
+
+        [Test]
+        public void AHostCanListenAgainRightAfterClosingItsConnections()
+        {
+            var host = Host();
+            int port = host.LocalPort;
+            var client = Client(host);
+            var ev = new Dictionary<TcpTransport, List<TransportEvent>>();
+            Connected(host, client, ev);
+            host.Shutdown(); // the host closes first: its side of the connection waits in TIME_WAIT on the port
+            PumpUntil(() => Of(ev, client).Any(x => x.Type == TransportEventType.Disconnected), ev, client);
+
+            var again = new TcpTransport(port);
+            _open.Add(again);
+            again.Listen();
+            Assert.AreEqual(port, again.LocalPort);
+            var next = Client(again);
+            PumpUntil(() => Of(ev, next).Any(x => x.Type == TransportEventType.Connected), ev, again, next);
+        }
+
+        [Test]
+        public void LanAddress_IsAnIPv4AddressAClientCanType()
+        {
+            string address = TcpTransport.LanAddress();
+            IPAddress ip;
+            Assert.IsTrue(IPAddress.TryParse(address, out ip), address);
+            Assert.AreEqual(AddressFamily.InterNetwork, ip.AddressFamily);
+            string host, error;
+            int port;
+            Assert.IsTrue(TcpTransport.TryParseAddress(address + ":" + TcpTransport.DefaultPort, out host, out port, out error), error);
+            Assert.AreEqual(address, host);
+        }
+
+        [Test]
         public void Silence_TimesOut()
         {
             var host = Host();

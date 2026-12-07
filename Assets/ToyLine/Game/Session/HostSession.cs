@@ -6,7 +6,8 @@ namespace ToyLine.Game
 {
     /// <summary>
     /// Hosting: the <see cref="NetHost"/> owns the lobby and the run, the <see cref="GameClock"/> ticks it 20 times a
-    /// second in Build, and the local player is player 0, whose commands apply at once.
+    /// second in Build, and the local player is player 0, whose commands apply at once. The constructor starts
+    /// listening: a <see cref="System.Net.Sockets.SocketException"/> means the port is taken.
     /// </summary>
     public sealed class HostSession : GameSession
     {
@@ -19,7 +20,14 @@ namespace ToyLine.Game
             Net = new NetHost(transport, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), name);
             Net.Pinged += p => { if (p.Player != LocalPlayer) Pinged(p); };
             _clock = new GameClock(() => Net.Run, Net.Tick, data.Balance.TicksPerSecond);
+            var tcp = transport as TcpTransport;
+            if (tcp != null) _inviteAddress = TcpTransport.LanAddress() + ":" + tcp.LocalPort;
         }
+
+        private readonly string _inviteAddress;
+
+        /// <summary>This machine's network address and the port it listens on (TCP), for friends to type.</summary>
+        public override string InviteAddress { get { return _inviteAddress; } }
 
         public NetHost Net { get; private set; }
         public ITransport Transport { get; private set; }

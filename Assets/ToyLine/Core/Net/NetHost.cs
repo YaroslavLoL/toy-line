@@ -314,11 +314,11 @@ namespace ToyLine.Core.Net
         {
             if (peer.Welcomed) return;
             string refusal = null;
-            if (hello.Version != Protocol.Version) refusal = "Different game version (protocol " + hello.Version + ", host " + Protocol.Version + ")";
-            else if (hello.DataHash != _dataHash) refusal = "Different game version (game data differs from the host's)";
-            else if (hello.Probe != _probe) refusal = "This copy of the game simulates differently from the host's";
-            else if (State != HostState.Lobby) refusal = "Run already started";
-            else if (_lobby.Count >= _cfg.MaxPlayers) refusal = "Lobby is full";
+            if (hello.Version != Protocol.Version) refusal = Refusals.Version + " (protocol " + hello.Version + ", host " + Protocol.Version + ")";
+            else if (hello.DataHash != _dataHash) refusal = Refusals.Version + " (game data differs from the host's)";
+            else if (hello.Probe != _probe) refusal = Refusals.Simulates;
+            else if (State != HostState.Lobby) refusal = Refusals.Started;
+            else if (_lobby.Count >= _cfg.MaxPlayers) refusal = Refusals.Full;
             if (refusal != null)
             {
                 SendTo(peer, new Reject { Reason = refusal }, true);

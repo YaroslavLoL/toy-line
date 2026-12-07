@@ -9,6 +9,8 @@ namespace ToyLine.Game
 {
     public enum SessionState
     {
+        /// <summary>Joining: the host has not answered yet (the menu shows it, with Cancel).</summary>
+        Connecting,
         /// <summary>Online, between runs: the lobby screen.</summary>
         Lobby,
         /// <summary>A run is on: the round screens.</summary>
@@ -58,6 +60,15 @@ namespace ToyLine.Game
 
         /// <summary>The game ended because the host quit or could no longer be reached.</summary>
         public virtual bool HostLeft { get { return false; } }
+
+        /// <summary>
+        /// Joining failed before the lobby (refused, or the host could not be reached): what to tell the player, in
+        /// the menu. Null otherwise.
+        /// </summary>
+        public virtual string JoinError { get { return null; } }
+
+        /// <summary>The address others type to join this game (a host on TCP); null if there is none.</summary>
+        public virtual string InviteAddress { get { return null; } }
 
         /// <summary>How far the run is into its next tick (0..1), to move the belt between ticks.</summary>
         public abstract float TickFraction { get; }

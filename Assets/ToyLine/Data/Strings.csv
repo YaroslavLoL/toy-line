@@ -3,9 +3,22 @@ game.title,TOY LINE
 game.tagline,Grab parts off the belt. Build wind-up toys. Beat the army.
 menu.seed,Seed
 menu.seed_hint,random
-menu.play,Play
+menu.play,Play Solo
+menu.host,Host Game
+menu.join,Join
+menu.cancel,Cancel
+menu.address_hint,host address
+menu.connecting,Connecting to {0}…
+menu.error_address,"Type the host's address, like 192.168.1.20 or 192.168.1.20:7777."
+menu.error_port,Could not host: port {0} is already in use. Is the game already hosting on this computer?
+menu.error_version,Could not join: the host has a different version of the game. You both need the same build.
+menu.error_simulates,Could not join: your copy of the game calculates battles differently from the host's. You both need the same build.
+menu.error_started,Could not join: the host is already in a run. Try again when they are back in the lobby.
+menu.error_full,Could not join: the lobby is full.
+menu.error_unreachable,"Could not reach {0}. Check the address, that the host is in the lobby, and that their firewall lets the game in."
+menu.error_other,Could not join: {0}
 menu.quit,Quit
-menu.build,Grey build M0
+menu.build,Grey build M1
 pause.title,PAUSED
 pause.info,Seed {0} · Round {1}
 pause.resume,Resume
@@ -56,6 +69,7 @@ ended.title,Game over
 ended.host_left,Host left
 ended.menu,Main Menu
 lobby.title,LOBBY
+lobby.address,Friends on your network join with {0}
 lobby.ready,Ready
 lobby.not_ready,Not ready
 lobby.you,{0} (you)

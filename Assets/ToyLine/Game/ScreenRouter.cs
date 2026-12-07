@@ -8,8 +8,9 @@ using UnityEngine.UI;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// Owns the game session (solo, hosting or joined) and the UI. Shows the menu when there is no session, the lobby or
-    /// the "game over" message for an online session between or after runs, otherwise the screen for
+    /// Owns the game session (solo, hosting or joined) and the UI. Shows the menu when there is no session or while
+    /// joining (a failed join goes back to it with the reason), the lobby or the "game over" message for an online
+    /// session between or after runs, otherwise the screen for
     /// <see cref="RunSession.Phase"/>; the pause overlay sits on top of everything.
     /// Esc solo pauses: the clock and the active screen stop and <see cref="Time.timeScale"/> drops to 0. Esc online
     /// opens the same overlay as a menu while the game goes on (others are still playing).
@@ -97,6 +98,7 @@ namespace ToyLine.Game
         /// <summary>Leaves the session (a host ends it for everyone; M0 has no save) and shows the main menu.</summary>
         public void ToMenu()
         {
+            Menu.ShowError(null);
             if (Session != null) Session.Leave();
             Session = null;
             MenuOpen = false;
@@ -133,8 +135,15 @@ namespace ToyLine.Game
         /// <summary>Makes the visible screen match the session. Screens call it right after they change the run.</summary>
         public void Sync()
         {
+            if (Session != null && Session.JoinError != null)
+            {
+                // Joining failed before the lobby: back to the menu, which says why.
+                Menu.ShowError(Session.JoinError);
+                Session.Leave();
+                Session = null;
+            }
             GameScreen wanted;
-            if (Session == null) wanted = Menu;
+            if (Session == null || Session.State == SessionState.Connecting) wanted = Menu;
             else if (Session.State == SessionState.Ended) wanted = Ended;
             else if (Session.State == SessionState.Lobby) wanted = Lobby;
             else wanted = _screens[Run.Phase];

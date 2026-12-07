@@ -45,6 +45,20 @@ namespace ToyLine.Core.Net
         public string Reason;
     }
 
+    /// <summary>
+    /// How every <see cref="Reject"/> reason starts, so a client can tell the player in their own words (the host's
+    /// text is English and may carry details after the prefix).
+    /// </summary>
+    public static class Refusals
+    {
+        /// <summary>Another protocol version or other game data.</summary>
+        public const string Version = "Different game version";
+        /// <summary>Same data, but the determinism probe differs (a runtime that calculates differently).</summary>
+        public const string Simulates = "This copy of the game simulates differently from the host's";
+        public const string Started = "Run already started";
+        public const string Full = "Lobby is full";
+    }
+
     /// <summary>Either side, before disconnecting on purpose.</summary>
     public sealed class Bye : NetMessage
     {

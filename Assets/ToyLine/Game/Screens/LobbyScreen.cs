@@ -8,7 +8,8 @@ namespace ToyLine.Game
 {
     /// <summary>
     /// Before a run online: up to 4 players with their color, name and Ready. A client toggles Ready; the host starts
-    /// when everyone is ready (with the menu's seed). Leave goes back to the menu (a host closes the game for all).
+    /// when everyone is ready (with the menu's seed) and sees the address friends type to join. Leave goes back to the
+    /// menu (a host closes the game for all).
     /// </summary>
     public sealed class LobbyScreen : GameScreen
     {
@@ -16,18 +17,22 @@ namespace ToyLine.Game
         private readonly List<TMP_Text> _names = new List<TMP_Text>();
         private readonly List<TMP_Text> _states = new List<TMP_Text>();
         private TMP_Text _status;
+        private TMP_Text _address;
 
         public Button ReadyButton { get; private set; }
         public Button StartButton { get; private set; }
         public Button LeaveButton { get; private set; }
         public string StatusText { get { return _status.text; } }
+        /// <summary>For the host on TCP: the address to tell friends.</summary>
+        public string AddressText { get { return _address.text; } }
         public string NameText(int row) { return _names[row].text; }
         public string StateText(int row) { return _states[row].text; }
 
         protected override void OnBuild(RectTransform root)
         {
-            var column = Card(root, new Vector2(1000f, 860f));
+            var column = Card(root, new Vector2(1000f, 900f));
             Ui.Label(column, "Title", Strings.Get("lobby.title"), Ui.H1).Size(900f, 100f);
+            _address = Ui.Label(column, "Address", "", Ui.Body, color: Ui.Primary).Size(900f, 56f);
             int seats = Router.Data.Balance.MaxPlayers;
             for (int i = 0; i < seats; i++)
             {
@@ -71,6 +76,7 @@ namespace ToyLine.Game
                 _states[i].color = ready ? Ui.Good : Ui.TextDim;
             }
 
+            _address.SetIfChanged(session.InviteAddress != null ? Strings.Format("lobby.address", session.InviteAddress) : "");
             bool connecting = !session.IsHost && session.LocalPlayer < 0;
             ReadyButton.SetVisible(!session.IsHost && !connecting);
             Ui.LabelOf(ReadyButton).SetIfChanged(Strings.Get(session.Ready ? "lobby.not_ready" : "lobby.ready"));
