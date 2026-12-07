@@ -165,6 +165,67 @@ namespace ToyLine.Game.Tests
             }
         }
 
+        /// <summary>M1.5-D2: every part (stars 1–3), toys of one family and mixed, an enemy toy and both bosses, on a table.</summary>
+        [UnityTest]
+        public IEnumerator ToyKitShowcase()
+        {
+            Directory.CreateDirectory(ScreensDir);
+            var catalog = _router.Data.Catalog;
+            var stage = new GameObject("Showcase").transform;
+            _router.Canvas.enabled = false;
+            try
+            {
+                var table = new GameObject("Table");
+                table.transform.SetParent(stage, false);
+                table.transform.localPosition = new Vector3(0f, -0.1f, 0.3f);
+                table.transform.localScale = new Vector3(14f, 0.2f, 8f);
+                table.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+                table.AddComponent<MeshRenderer>().sharedMaterial = ToyKit.Mat(new Color32(150, 104, 66, 255), 0f, 0.3f);
+
+                int i = 0;
+                foreach (var def in catalog.All)
+                {
+                    var part = ToyKit.Part(new PartStack(def, 1 + i % 3), stage);
+                    part.transform.localPosition = new Vector3(-5.5f + i, 0f, 2.6f);
+                    i++;
+                }
+                string[][] toys =
+                {
+                    new[] { "knight_helmet", "tin_can", "saw" },
+                    new[] { "bear_head", "plush_belly", "cork_popper" },
+                    new[] { "owl_head", "wood_block", "slingshot" },
+                    new[] { "bear_head", "tin_can", "hammer" },
+                    new[] { "owl_head", "plush_belly", "wrench" },
+                    new[] { "knight_helmet", "wood_block", "drum" },
+                };
+                for (int t = 0; t < toys.Length; t++)
+                {
+                    var blueprint = new ToyBlueprint
+                    {
+                        Head = new PartStack(catalog.Get(toys[t][0]), 1 + t % 3),
+                        Body = new PartStack(catalog.Get(toys[t][1]), 1 + (t + 1) % 3),
+                        Tool = new PartStack(catalog.Get(toys[t][2]), 1 + (t + 2) % 3),
+                    };
+                    var toy = ToyKit.Toy(blueprint, t == 5 ? Look.Enemy : Look.PlayerColor(t % 4), stage);
+                    toy.transform.localPosition = new Vector3(-4.5f + t * 1.8f, 0f, 0.8f);
+                }
+                int b = 0;
+                foreach (var boss in _router.Data.Balance.Bosses)
+                {
+                    var model = ToyKit.Boss(boss, stage);
+                    model.transform.localPosition = new Vector3(b == 0 ? -4.8f : 4.8f, 0f, -1.4f);
+                    b++;
+                }
+                World3D.Frame(Camera.main, new Vector3(0f, 0f, 0.6f), 13f, 6.5f);
+                yield return CaptureAll("toykit");
+            }
+            finally
+            {
+                _router.Canvas.enabled = true;
+                Object.Destroy(stage.gameObject);
+            }
+        }
+
         private static IEnumerator Until(System.Func<bool> done, string what)
         {
             float end = Time.realtimeSinceStartup + 10f;
