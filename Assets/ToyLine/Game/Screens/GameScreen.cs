@@ -30,6 +30,12 @@ namespace ToyLine.Game
 
         protected abstract void OnBuild(RectTransform root);
 
+        /// <summary>
+        /// While true the router keeps this screen up even if the run has moved on: the round screen shows the last
+        /// battle of a run although Core already says Won or Lost.
+        /// </summary>
+        public virtual bool Holds { get { return false; } }
+
         /// <summary>Called each time the screen becomes the active one.</summary>
         public virtual void OnShow() { }
 

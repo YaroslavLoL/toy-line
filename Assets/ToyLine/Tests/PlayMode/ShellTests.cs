@@ -10,7 +10,7 @@ using UnityEngine.TestTools;
 
 namespace ToyLine.Game.Tests
 {
-    /// <summary>M0-T7: the game shell. Menu → Play → round 1, the clock, Esc pause, and a whole run walkable through the screens.</summary>
+    /// <summary>M0-T7/T8: the game shell. Menu → Play → round 1, the clock, Esc pause, and a whole run walkable through the screens.</summary>
     public class ShellTests
     {
         private ScreenRouter _router;
@@ -51,9 +51,9 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(1, run.Round);
             Assert.AreEqual(Phase.Build, run.Phase);
             Assert.AreSame(_router.Round, _router.Active);
-            Assert.AreEqual("Round 1 of 12", _router.Round.TitleText);
-            Assert.AreEqual("Springs 3", _router.Round.SpringsText);
-            StringAssert.StartsWith("Build · ", _router.Round.StatusText);
+            Assert.AreEqual("Round 1/12", _router.Round.Hud.RoundText);
+            Assert.AreEqual("Springs 3/3", _router.Round.Hud.SpringsText);
+            StringAssert.StartsWith("Build · ", _router.Round.Hud.StatusText);
         }
 
         [UnityTest]
@@ -116,7 +116,7 @@ namespace ToyLine.Game.Tests
         {
             _router.NewRun(11);
             yield return null;
-            _router.Round.PauseButton.onClick.Invoke();
+            _router.Round.Hud.PauseButton.onClick.Invoke();
             Assert.IsTrue(_router.IsPaused);
             _router.Pause.ResumeButton.onClick.Invoke();
             Assert.IsFalse(_router.IsPaused);
@@ -135,18 +135,20 @@ namespace ToyLine.Game.Tests
         {
             _router.NewRun(13);
             yield return null;
-            Assert.AreSame(_router.Round.ReadyButton, _router.Round.PrimaryButton);
-            _router.Round.ReadyButton.onClick.Invoke();
+            Assert.AreSame(_router.Round.Hud.ReadyButton, _router.Round.PrimaryButton);
+            _router.Round.Hud.ReadyButton.onClick.Invoke();
             Assert.IsTrue(_router.Run.Players[0].Ready);
             Assert.AreEqual(1, _router.Run.Log.Count, "Ready is a logged command");
-            Assert.AreEqual("Not Ready", Ui.LabelOf(_router.Round.ReadyButton).text);
-            _router.Round.ReadyButton.onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Not Ready", Ui.LabelOf(_router.Round.Hud.ReadyButton).text);
+            _router.Round.Hud.ReadyButton.onClick.Invoke();
             Assert.IsFalse(_router.Run.Players[0].Ready);
         }
 
         /// <summary>
         /// Pressing the primary button of each screen (Ready, Continue) walks a run to its end. Nothing is built, so
-        /// every battle is lost: the run ends in DEFEAT after as many rounds as there are springs.
+        /// every battle is lost: the run ends in DEFEAT after as many rounds as there are springs. The last battle is shown
+        /// too, and its Continue leads to the end screen.
         /// </summary>
         [UnityTest]
         public IEnumerator PrimaryButtonsWalkARunToDefeat()
@@ -162,7 +164,7 @@ namespace ToyLine.Game.Tests
                 var run = _router.Run;
                 if (run.Phase == Phase.Battle)
                 {
-                    StringAssert.StartsWith("Battle ", _router.Round.StatusText);
+                    StringAssert.StartsWith("Battle ", _router.Round.Hud.StatusText);
                     battles++;
                     _router.Round.PrimaryButton.onClick.Invoke();
                 }
@@ -176,6 +178,10 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(cfg.Lives, _router.Run.Round, "Each empty round costs a spring");
             Assert.AreEqual(cfg.Lives - 1, battles, "Continue after every battle but the last");
             Assert.IsTrue(_router.Run.History.All(r => r.BuildTicks == cfg.Build.ReadyMinTicks), "Ready ends Build at the minimum");
+            Assert.AreSame(_router.Round, _router.Active, "The last battle is shown before the end screen");
+            Assert.AreEqual("Battle lost", _router.Round.Hud.StatusText);
+            _router.Round.PrimaryButton.onClick.Invoke();
+            yield return null;
             Assert.AreSame(_router.End, _router.Active);
             Assert.AreEqual("DEFEAT", _router.End.TitleText);
             Assert.AreEqual("Round 3 of 12", _router.End.RoundText);

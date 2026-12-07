@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("ToyLine.Core.Tests")]
+[assembly: InternalsVisibleTo("ToyLine.Game.Tests")]
 
 namespace ToyLine.Core
 {

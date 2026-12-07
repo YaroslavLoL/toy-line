@@ -11,16 +11,32 @@ pause.info,Seed {0} · Round {1}
 pause.resume,Resume
 pause.menu,Main Menu
 pause.quit,Quit Game
-round.title,Round {0} of {1}
-round.springs,Springs {0}
-round.build,Build · {0} s left
-round.battle_won,Battle won
-round.battle_lost,Battle lost
-round.placeholder,"The table, the belt and the bench come in T8."
-round.ready,Ready
-round.unready,Not Ready
-round.continue,Continue
-round.pause,Pause (Esc)
+hud.round,Round {0}/{1}
+hud.springs,Springs {0}/{1}
+hud.build,Build · {0} s
+hud.toys,Toys {0}/{1}
+hud.synergy,{0} {1}
+hud.synergy_level,{0} {1} (L{2})
+hud.speed1,×1
+hud.speed2,×2
+hud.ready,Ready
+hud.unready,Not Ready
+hud.continue,Continue
+hud.pause,Pause (Esc)
+hud.battle,Battle!
+hud.battle_won,Battle won
+hud.battle_lost,Battle lost
+family.tin,Tin
+family.plush,Plush
+family.wood,Wood
+belt.next,Next: {0}
+bench.you,Your bench
+bench.bin,Scrap
+bench.free_seat,Free seat
+slot.head,Head
+slot.body,Body
+slot.tool,Tool
+unit.boss,BOSS
 end.victory,VICTORY
 end.defeat,DEFEAT
 end.round,Round {0} of {1}

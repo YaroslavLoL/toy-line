@@ -10,11 +10,13 @@ namespace ToyLine.Core.Tests
     /// <summary>
     /// <c>Data/Strings.csv</c> is the only source of player-facing text (M0-T7, as in Blind Lot). The game code names
     /// keys as string literals shaped like <c>menu.play</c>; these tests read the code as text, so they also run under
-    /// dotnet. Part names are data (<c>parts.json</c>), not rows of the table.
+    /// dotnet. Part names are data (<c>parts.json</c>), not rows of the table. The one exception are family names,
+    /// built in code from the prefix and the enum: <c>family.&lt;family&gt;</c> (M0-T8).
     /// </summary>
     public class StringsTableTests
     {
         private static readonly Regex KeyLiteral = new Regex(@"""([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)""");
+        private const string FamilyPrefix = "family.";
 
         private static Dictionary<string, string> ReadTable()
         {
@@ -68,8 +70,16 @@ namespace ToyLine.Core.Tests
         public void EveryRowIsUsedByTheGame()
         {
             var used = KeysInGameCode();
-            var unused = ReadTable().Keys.Where(k => !used.ContainsKey(k)).ToList();
+            var unused = ReadTable().Keys.Where(k => !k.StartsWith(FamilyPrefix, StringComparison.Ordinal) && !used.ContainsKey(k)).ToList();
             CollectionAssert.IsEmpty(unused, "Rows of Strings.csv that no game code names");
+        }
+
+        [Test]
+        public void EveryFamilyHasExactlyOneName()
+        {
+            var families = Families.All.Select(f => FamilyPrefix + f.ToString().ToLowerInvariant()).OrderBy(k => k).ToList();
+            var rows = ReadTable().Keys.Where(k => k.StartsWith(FamilyPrefix, StringComparison.Ordinal)).OrderBy(k => k).ToList();
+            CollectionAssert.AreEqual(families, rows, "family.* rows of Strings.csv must match the Family enum");
         }
 
         [Test]

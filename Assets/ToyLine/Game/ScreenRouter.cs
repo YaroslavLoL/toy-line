@@ -102,6 +102,7 @@ namespace ToyLine.Game
         public void Sync()
         {
             GameScreen wanted = Run == null ? Menu : _screens[Run.Phase];
+            if (Run != null && Active != null && Active != Menu && Active.Holds) wanted = Active;
             if (wanted == Active) return;
             if (Active != null)
             {
