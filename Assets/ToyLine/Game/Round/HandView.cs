@@ -74,9 +74,9 @@ namespace ToyLine.Game
 
         /// <summary>
         /// <paramref name="local"/>: the pointer in the round screen's local space; <paramref name="ray"/>: the camera's
-        /// ray through it, for the 3D things in hand.
+        /// ray through it, for the part in hand; <paramref name="toyPosition"/>: where the toy being moved is drawn.
         /// </summary>
-        public void Show(Vector2 local, Ray ray, PartStack hand, ToyBlueprint movingToy)
+        public void Show(Vector2 local, Ray ray, PartStack hand, ToyBlueprint movingToy, Vector3 toyPosition)
         {
             _local = local;
             float shake = _shake > 0f ? Mathf.Sin(_shake * 60f) * 0.12f * (_shake / ShakeSeconds) : 0f;
@@ -104,7 +104,7 @@ namespace ToyLine.Game
                 _part.SetActive(false);
             }
 
-            if (movingToy != null && RoundWorld.OnPlane(ray, LiftHeight, out point))
+            if (movingToy != null)
             {
                 string key = movingToy.ToString() + Color;
                 if (_toy == null || _toyParts != movingToy || _toyKey != key)
@@ -115,7 +115,7 @@ namespace ToyLine.Game
                     _toyParts = movingToy;
                     _toyKey = key;
                 }
-                _toy.transform.position = point + new Vector3(shake, 0f, 0f);
+                _toy.transform.position = toyPosition + new Vector3(shake, 0f, 0f);
                 if (!_toy.activeSelf) _toy.SetActive(true);
             }
             else if (_toy != null && _toy.activeSelf)

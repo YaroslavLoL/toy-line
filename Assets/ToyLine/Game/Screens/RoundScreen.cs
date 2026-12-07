@@ -158,7 +158,9 @@ namespace ToyLine.Game
             {
                 var local = ToLocal(pointer);
                 var moving = Builder.Dragging == BuildInput.DragKind.Toy ? run.FindToy(Builder.DraggedToy) : null;
-                Hand.Show(local, Router.Canvas.worldCamera.ScreenPointToRay(pointer), hand, moving != null ? moving.Parts : null);
+                var toyAt = Vector3.zero;
+                bool lifted = moving != null && Builder.DragPosition(pointer, out toyAt);
+                Hand.Show(local, Router.Canvas.worldCamera.ScreenPointToRay(pointer), hand, lifted ? moving.Parts : null, toyAt);
                 if (Router.MenuOpen) Hover.Hide();
                 else Hover.Show(Builder.TargetAt(pointer), this, run, local, Hand.Color);
                 Session.SendCursor(ToReference(local), hand);

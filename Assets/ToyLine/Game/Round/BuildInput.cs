@@ -10,7 +10,8 @@ namespace ToyLine.Game
     /// half (or onto the bin); teammates' toys cannot be moved. Every action goes to the <see cref="GameSession"/>; a
     /// refusal shakes the hand and changes nothing. Online the hand is what the session predicts, so a grab shows at once.
     /// In 3D (M1.5-D3) a toy is picked by its model first and only then by the cell under the pointer, so pointing at a
-    /// toy's head picks the toy, not the cell behind it.
+    /// toy's head picks the toy, not the cell behind it. A dragged toy is held where it was grabbed, lifted over the
+    /// table, and goes to the cell under it: a click on a toy leaves it where it is.
     /// </summary>
     public sealed class BuildInput
     {
@@ -33,6 +34,8 @@ namespace ToyLine.Game
         }
 
         private readonly RoundScreen _screen;
+        /// <summary>From the toy's middle to where the pointer grabbed it, at <see cref="HandView.LiftHeight"/>.</summary>
+        private Vector3 _grabOffset;
 
         public BuildInput(RoundScreen screen) { _screen = screen; }
 
@@ -68,6 +71,13 @@ namespace ToyLine.Game
                 {
                     Dragging = DragKind.Toy;
                     DraggedToy = toy.ToyId;
+                    Vector3 grabbed;
+                    _grabOffset = Vector3.zero;
+                    if (RoundWorld.OnPlane(Camera.ScreenPointToRay(screen), HandView.LiftHeight, out grabbed))
+                    {
+                        _grabOffset = grabbed - _screen.World.CellPoint(toy.X, toy.Y);
+                        _grabOffset.y = 0f;
+                    }
                 }
                 return;
             }
@@ -104,7 +114,7 @@ namespace ToyLine.Game
             if (Dragging == DragKind.Toy)
             {
                 if (_screen.Bench.OverBin(screen, Camera)) target.Kind = TargetKind.Bin;
-                else if (_screen.Table.TargetCell(screen, Camera, DraggedToy, out x, out y))
+                else if (DragCell(screen, out x, out y))
                 {
                     target.Kind = TargetKind.Cell;
                     target.X = x;
@@ -142,6 +152,24 @@ namespace ToyLine.Game
                 target.Y = toy.Y;
             }
             return target;
+        }
+
+        /// <summary>Where the dragged toy is drawn for a pointer at <paramref name="screen"/>: lifted, held where it was grabbed.</summary>
+        public bool DragPosition(Vector2 screen, out Vector3 position)
+        {
+            Vector3 point;
+            position = Vector3.zero;
+            if (!RoundWorld.OnPlane(Camera.ScreenPointToRay(screen), HandView.LiftHeight, out point)) return false;
+            position = point - _grabOffset;
+            return true;
+        }
+
+        /// <summary>The cell under the dragged toy.</summary>
+        private bool DragCell(Vector2 screen, out int x, out int y)
+        {
+            Vector3 position;
+            x = y = -1;
+            return DragPosition(screen, out position) && _screen.World.CellOf(position, out x, out y);
         }
 
         /// <summary>The toy under a screen point, by its model first and then by the cell; −1 for none.</summary>
@@ -184,7 +212,7 @@ namespace ToyLine.Game
                 return;
             }
             int x, y;
-            if (!_screen.Table.TargetCell(screen, Camera, toyId, out x, out y)) return;
+            if (!DragCell(screen, out x, out y)) return;
             var toy = Run.FindToy(toyId);
             if (toy.X == x && toy.Y == y) return; // a click on the toy, not a move
             Send(Command.MoveToy(Me, toyId, x, y));

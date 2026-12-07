@@ -126,19 +126,6 @@ namespace ToyLine.Game
             return best;
         }
 
-        /// <summary>Where a toy let go at a screen point goes: the cell of the toy pointed at, else the cell under the pointer.</summary>
-        public bool TargetCell(Vector2 screen, Camera camera, int movingToy, out int x, out int y)
-        {
-            int other = ToyAt(screen, camera, movingToy);
-            if (other >= 0)
-            {
-                x = _toys[other].X;
-                y = _toys[other].Y;
-                return true;
-            }
-            return CellAt(screen, camera, out x, out y);
-        }
-
         /// <summary>Screen point of a cell's middle on the table, for tests.</summary>
         public Vector2 CellCenter(int x, int y, Camera camera) { return RoundWorld.ScreenOf(camera, _world.CellPoint(x, y)); }
 
