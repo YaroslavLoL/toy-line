@@ -27,3 +27,14 @@ Undocumented choices made while building, newest last: date — what — why.
   - Toy count is capped by the round's toy limit × players and by the free cells of the enemy half (36, minus 1 for a boss).
   - On a boss round the escort's budget is the round's budget × `escortBudgetPercent` (rounded half up); the boss stands in the middle of the front column (column 6, row 3).
   - Formation: toys are sorted by role (Guard → melee → Drum → ranged → healer), then by generation order, and fill the enemy half from the front column, top to bottom. This mirrors how a player would set up and keeps healers behind.
+- 2026-12-07 — **M0-T4.** `RunSession` holds the whole run. It changes only through `Apply(Command)`, `Tick()` and `ContinueAfterBattle()`. The belt (`Derive(seed, round, 0xBE17)`) and the army (`Derive(seed, round, 0xA2A7)`) come from their own per-round streams, so what players do never changes what the belt brings or whom they fight.
+- 2026-12-07 — Rules the brief left open:
+  - Order inside `Tick()`: the belt moves, parts at `X ≥ length` drop off, a part appears at `X = 0` if `BuildTick % interval == 0`, `BuildTick` grows, then the end of Build is checked. A part is on the belt for 229 ticks (11.4 s).
+  - The next part is rolled when the previous one appears (`Upcoming`, `TicksToNextSpawn`), so the game can ring a second before a ★3 shows up.
+  - The belt and hands are emptied at the end of Build; frames and toys stay. A new round starts with an empty belt.
+  - `Ready` that does not change anything is rejected (keeps the log short); `Ready` flags reset every round.
+  - A toy comes alive after any accepted command, and at the start of a round, since the limit may have grown. Frames are checked player by player, frame 0 then 1. The toy belongs to the frame's owner, whoever placed the last part.
+  - Losing round 12 loses the run even with springs left (task: "after round 12 → Won / Lost"); the final boss is the last stand.
+  - `MoveToy` to the toy's own cell is rejected ("same cell").
+  - `Replay(seed, players, cfg, catalog, log, until)` applies the commands logged for a tick before that tick's `Tick()`, calls `ContinueAfterBattle()` itself, and throws if a logged command is rejected or left over.
+- 2026-12-07 — `RunSession.PutOnBelt` is `internal` and exists only for tests (`InternalsVisibleTo("ToyLine.Core.Tests")`, the name of both the Unity and the .NET test assembly). Tests get the parts they need through a real `Grab`.
