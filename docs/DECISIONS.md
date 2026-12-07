@@ -21,3 +21,9 @@ Undocumented choices made while building, newest last: date — what — why.
 - 2026-12-07 — Speed (`dotnet run -c Release --project dotnet/ToyLine.Cli -- bench`): 24 v 24 median 1.1 ms (p95 6.2 ms), 12 v 12 0.6 ms, 6 v 6 0.25 ms; the brief's < 2 ms holds.
   - Random armies of ★1–★3 parts often reach the 60 s limit (36% of 24 v 24 fights). A diagnostic showed none of them are stalls: units are still attacking at the end, the armies are just tanky (healers, regen, armor).
   - Battle length and timeouts are T5 targets for bot-built armies.
+- 2026-12-07 — **M0-T3.** `ArmyGenerator.Generate` spends the budget exactly, not within ±2 stars: ★1 toys while 3 stars are left and there is room, then +1★ on a random part below ★3 until the budget is gone. It stops early only when every part is ★3.
+- 2026-12-07 — Rules the brief left open:
+  - The secondary family is drawn from the two other families. A part's family is primary (70%), secondary (20%) or any of the three (10%). With no secondary family, the 20% also goes to "any".
+  - Toy count is capped by the round's toy limit × players and by the free cells of the enemy half (36, minus 1 for a boss).
+  - On a boss round the escort's budget is the round's budget × `escortBudgetPercent` (rounded half up); the boss stands in the middle of the front column (column 6, row 3).
+  - Formation: toys are sorted by role (Guard → melee → Drum → ranged → healer), then by generation order, and fill the enemy half from the front column, top to bottom. This mirrors how a player would set up and keeps healers behind.
