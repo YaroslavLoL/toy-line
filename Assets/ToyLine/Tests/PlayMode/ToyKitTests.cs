@@ -73,7 +73,7 @@ namespace ToyLine.Game.Tests
                 foreach (var body in _data.Catalog.Of(Slot.Body))
                     foreach (var tool in _data.Catalog.Of(Slot.Tool))
                     {
-                        var blueprint = new ToyBlueprint { Head = new PartStack(head, 3), Body = new PartStack(body, 2), Tool = new PartStack(tool, 1) };
+                        var blueprint = new ToyBlueprint(new PartStack(head, 3), new PartStack(body, 2), new PartStack(tool, 1));
                         var toy = ToyKit.Toy(blueprint, Look.PlayerColor(1), _root);
                         string name = head.Id + "+" + body.Id + "+" + tool.Id;
                         var bodyModel = ToyKit.Bounds(toy.transform.Find(body.Id).gameObject);

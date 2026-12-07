@@ -200,12 +200,10 @@ namespace ToyLine.Game.Tests
                 };
                 for (int t = 0; t < toys.Length; t++)
                 {
-                    var blueprint = new ToyBlueprint
-                    {
-                        Head = new PartStack(catalog.Get(toys[t][0]), 1 + t % 3),
-                        Body = new PartStack(catalog.Get(toys[t][1]), 1 + (t + 1) % 3),
-                        Tool = new PartStack(catalog.Get(toys[t][2]), 1 + (t + 2) % 3),
-                    };
+                    var blueprint = new ToyBlueprint(
+                        new PartStack(catalog.Get(toys[t][0]), 1 + t % 3),
+                        new PartStack(catalog.Get(toys[t][1]), 1 + (t + 1) % 3),
+                        new PartStack(catalog.Get(toys[t][2]), 1 + (t + 2) % 3));
                     var toy = ToyKit.Toy(blueprint, t == 5 ? Look.Enemy : Look.PlayerColor(t % 4), stage);
                     toy.transform.localPosition = new Vector3(-4.5f + t * 1.8f, 0f, 0.8f);
                 }
