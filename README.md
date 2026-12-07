@@ -6,6 +6,7 @@ Unity 6.3 LTS, Windows / Steam.
 
 - Brief: [`docs/brief.md`](docs/brief.md)
 - M0 tasks: [`docs/m0-tasks.md`](docs/m0-tasks.md)
+- M1 tasks (online co-op): [`docs/m1-tasks.md`](docs/m1-tasks.md)
 - Decisions log: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 - M0 result and the fun check: [`docs/MILESTONE-M0.md`](docs/MILESTONE-M0.md)
 
