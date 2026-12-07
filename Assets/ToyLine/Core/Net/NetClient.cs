@@ -106,6 +106,18 @@ namespace ToyLine.Core.Net
         /// <summary>Another player left the run.</summary>
         public event Action<int> PlayerGone;
 
+        /// <summary>A step was applied (its commands are in the run, and it ticked).</summary>
+        public event Action<Step> StepApplied;
+
+        /// <summary>The run was replaced or started over (a new run, a snapshot): what was predicted is void.</summary>
+        public event Action RunReplaced;
+
+        /// <summary>×2 battle playback: every connected player voted for it.</summary>
+        public bool Fast
+        {
+            get { return Votes != null && Votes.Voters > 0 && Votes.Fast != null && Votes.Fast.Count >= Votes.Voters; }
+        }
+
         // ---------------------------------------------------------------- our actions
 
         public void Connect(string address)
@@ -309,6 +321,7 @@ namespace ToyLine.Core.Net
                 Votes = null;
                 _desynced = false;
                 _cursors.Clear();
+                if (RunReplaced != null) RunReplaced();
             }
             else if (m is BackToLobby)
             {
@@ -342,6 +355,7 @@ namespace ToyLine.Core.Net
                 }
             }
             Run.Tick();
+            if (StepApplied != null) StepApplied(step);
             if (step.HashAfter.HasValue && step.HashAfter.Value != Run.StateHash())
             {
                 Desync("state hash differs after round " + step.Round + " tick " + step.BuildTick);
@@ -382,6 +396,7 @@ namespace ToyLine.Core.Net
             }
             _desynced = false;
             Resyncs++;
+            if (RunReplaced != null) RunReplaced();
             Votes = Run.Phase == Phase.Battle ? new VoteState { Round = Run.Round, Continue = new List<int>(), Fast = new List<int>() } : null;
             _log.Add("resynced at " + Run.Point);
         }

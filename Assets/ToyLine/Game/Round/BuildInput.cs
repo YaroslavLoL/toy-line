@@ -4,10 +4,11 @@ using UnityEngine;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// Mouse rules of Build (M0-T8). Left button: press on a belt part to grab it, drag it and let go over a frame, a toy
-    /// (merge) or the bin. Let go anywhere else and the part stays in hand and follows the cursor; the next click places
-    /// it. Press on an own toy with an empty hand to drag it to another cell of the team half (or onto the bin).
-    /// Every action goes to <see cref="ICommandSink"/>; a refusal shakes the hand and changes nothing.
+    /// Mouse rules of Build (M0-T8). Left button: press on a belt part to grab it, drag it and let go over a frame (your
+    /// own or a teammate's), a toy (merge) or the bin. Let go anywhere else and the part stays in hand and follows the
+    /// cursor; the next click places it. Press on an own toy with an empty hand to drag it to another cell of the team
+    /// half (or onto the bin); teammates' toys cannot be moved. Every action goes to the <see cref="GameSession"/>; a
+    /// refusal shakes the hand and changes nothing. Online the hand is what the session predicts, so a grab shows at once.
     /// </summary>
     public sealed class BuildInput
     {
@@ -23,9 +24,9 @@ namespace ToyLine.Game
         public CommandResult LastResult { get; private set; }
 
         private RunSession Run { get { return _screen.Router.Run; } }
-        private ICommandSink Sink { get { return _screen.Router.Sink; } }
+        private GameSession Session { get { return _screen.Router.Session; } }
         private Camera Camera { get { return _screen.Router.Canvas.worldCamera; } }
-        private int Me { get { return Sink.LocalPlayer; } }
+        private int Me { get { return Session.LocalPlayer; } }
 
         public void Cancel()
         {
@@ -36,7 +37,7 @@ namespace ToyLine.Game
         public void Press(Vector2 screen)
         {
             if (Run.Phase != Phase.Build) return;
-            if (Run.Players[Me].Hand.IsEmpty)
+            if (Session.Hand.IsEmpty)
             {
                 int part = _screen.Belt.PartAt(screen, Camera);
                 if (part != 0)
@@ -78,11 +79,12 @@ namespace ToyLine.Game
         /// <summary>Places the part in hand on whatever is under the point; nothing there keeps it in hand.</summary>
         private void Drop(Vector2 screen)
         {
-            if (Run.Players[Me].Hand.IsEmpty) return;
-            int frame = _screen.Bench.FrameAt(screen, Camera);
+            if (Session.Hand.IsEmpty) return;
+            int owner;
+            int frame = _screen.Bench.FrameAt(screen, Camera, out owner);
             if (frame >= 0)
             {
-                Send(Command.PlaceOnFrame(Me, Me, frame));
+                Send(Command.PlaceOnFrame(Me, owner, frame));
                 return;
             }
             if (_screen.Bench.OverBin(screen, Camera))
@@ -113,9 +115,10 @@ namespace ToyLine.Game
             Send(Command.MoveToy(Me, toyId, x, y));
         }
 
+        /// <summary>Solo and host: the run's answer. Client: refused at once if the predicted hand rules it out, else sent.</summary>
         private bool Send(Command command)
         {
-            LastResult = Sink.Send(command);
+            LastResult = Session.Send(command);
             if (!LastResult.Accepted) _screen.Hand.Shake();
             return LastResult.Accepted;
         }

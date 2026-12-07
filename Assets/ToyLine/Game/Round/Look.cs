@@ -10,8 +10,25 @@ namespace ToyLine.Game
     /// </summary>
     public static class Look
     {
-        /// <summary>The local player's color: cursor, hand, own toys (brief: player 1 is yellow).</summary>
+        /// <summary>Player 1's color (the host, or the solo player): yellow.</summary>
         public static readonly Color Player = new Color32(250, 214, 60, 255);
+
+        /// <summary>Colors by player index (M1-T4): yellow, teal, pink, green. Cursor, hand, toys' borders, bench title.</summary>
+        private static readonly Color[] PlayerColors =
+        {
+            new Color32(250, 214, 60, 255),
+            new Color32(64, 200, 190, 255),
+            new Color32(240, 120, 180, 255),
+            new Color32(126, 214, 104, 255),
+        };
+
+        public static Color PlayerColor(int player)
+        {
+            return player >= 0 && player < PlayerColors.Length ? PlayerColors[player] : Color.gray;
+        }
+
+        /// <summary>A player who left: their bench and toys go grey.</summary>
+        public static readonly Color Left = new Color32(110, 114, 122, 255);
         public static readonly Color Enemy = new Color32(236, 98, 86, 255);
         public static readonly Color TeamHalf = new Color32(52, 58, 69, 255);
         public static readonly Color EnemyHalf = new Color32(62, 48, 52, 255);

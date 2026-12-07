@@ -1,0 +1,85 @@
+using System.Collections.Generic;
+using ToyLine.Core;
+using ToyLine.Core.Net;
+
+namespace ToyLine.Game
+{
+    /// <summary>
+    /// Hosting: the <see cref="NetHost"/> owns the lobby and the run, the <see cref="GameClock"/> ticks it 20 times a
+    /// second in Build, and the local player is player 0, whose commands apply at once.
+    /// </summary>
+    public sealed class HostSession : GameSession
+    {
+        private readonly GameClock _clock;
+
+        public HostSession(GameData data, ITransport transport, string name)
+            : base(data)
+        {
+            Transport = transport;
+            Net = new NetHost(transport, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), name);
+            Net.Pinged += p => { if (p.Player != LocalPlayer) Pinged(p); };
+            _clock = new GameClock(() => Net.Run, Net.Tick, data.Balance.TicksPerSecond);
+        }
+
+        public NetHost Net { get; private set; }
+        public ITransport Transport { get; private set; }
+
+        public override RunSession Run { get { return Net.Run; } }
+
+        public override SessionState State
+        {
+            get
+            {
+                if (Net.State == HostState.Closed) return SessionState.Ended;
+                return Net.State == HostState.Running ? SessionState.Run : SessionState.Lobby;
+            }
+        }
+
+        public override int LocalPlayer { get { return NetHost.HostPlayer; } }
+        public override bool Online { get { return true; } }
+        public override string EndReason { get { return "You closed the game"; } }
+        public override GameClock Clock { get { return _clock; } }
+        public override float TickFraction { get { return Run != null ? (float)(_clock.Pending * Run.Config.TicksPerSecond) : 0f; } }
+        public override IReadOnlyList<LobbyPlayer> Players { get { return Net.Lobby; } }
+
+        public override void Update(float dt)
+        {
+            Net.Update(NowMs);
+            if (Net.State == HostState.Running) _clock.Advance(dt);
+        }
+
+        public override CommandResult Send(Command command) { return Net.Send(command); }
+
+        public override void Continue() { Net.Vote(VoteKind.Continue, true); }
+
+        public override int ContinueVotes { get { return Net.ContinueVotes.Count; } }
+        public override int FastVotes { get { return Net.FastVotes.Count; } }
+        public override int Voters { get { return Net.Voters; } }
+        public override bool VotedContinue { get { return Contains(Net.ContinueVotes, LocalPlayer); } }
+        public override bool VotedFast { get { return Contains(Net.FastVotes, LocalPlayer); } }
+        public override bool Fast { get { return Net.Fast; } }
+        public override void VoteFast(bool on) { Net.Vote(VoteKind.Fast, on); }
+        public override IReadOnlyDictionary<int, Cursor> Cursors { get { return Net.Cursors; } }
+
+        protected override void WriteCursor(int x, int y, string held, int stars) { Net.SendCursor(x, y, held, stars); }
+        protected override void WritePing(Ping ping) { Net.SendPing(ping.Target, ping.Id, ping.X, ping.Y); }
+
+        public override bool CanStart { get { return Net.CanStart; } }
+        public override bool Ready { get { return true; } }
+
+        public override void StartRun(ulong seed)
+        {
+            if (Net.CanStart) Net.StartRun(seed);
+        }
+
+        public override void BackToLobby() { Net.BackToLobby(); }
+
+        public override void Leave() { Net.Close("host left"); }
+
+        private static bool Contains(IReadOnlyCollection<int> set, int player)
+        {
+            foreach (int p in set) if (p == player) return true;
+            return false;
+        }
+    }
+}

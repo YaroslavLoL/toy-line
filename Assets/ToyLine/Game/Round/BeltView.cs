@@ -42,13 +42,17 @@ namespace ToyLine.Game
         }
 
         /// <summary><paramref name="tickFraction"/>: how far the clock is into the next tick (0..1).</summary>
-        public void Show(RunSession run, float tickFraction)
+        public void Show(RunSession run, float tickFraction) { Show(run, tickFraction, null); }
+
+        /// <summary><paramref name="taken"/>: parts the local player has grabbed and the run does not know yet (not drawn).</summary>
+        public void Show(RunSession run, float tickFraction, System.Func<int, bool> taken)
         {
             var belt = run.Config.Belt;
             float travel = Mathf.Max(1f, _track.rect.width - TileW);
             var seen = new HashSet<int>();
             foreach (var part in run.Belt)
             {
+                if (taken != null && taken(part.InstanceId)) continue;
                 seen.Add(part.InstanceId);
                 Tile tile;
                 if (!_parts.TryGetValue(part.InstanceId, out tile))

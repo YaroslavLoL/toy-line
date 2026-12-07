@@ -1,14 +1,18 @@
 using ToyLine.Core;
+using ToyLine.Core.Net;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Ping = ToyLine.Core.Net.Ping;
 
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The round (M0-T8), 1920×1080 grey placeholders: the table on top, the belt in the middle, the benches at the
-    /// bottom, the HUD above everything. Build: the mouse grabs, places, merges, scraps and moves toys through
-    /// <see cref="BuildInput"/>. Battle: <see cref="BattleReplay"/> plays the result back at ×1 or ×2, then Continue.
-    /// The last battle of a run is shown too: the screen holds until Continue, then the router shows the end screen.
+    /// The round, 1920×1080 grey placeholders: the table on top, the belt in the middle, the benches at the bottom, the
+    /// HUD above everything. Build: the mouse grabs, places, merges, scraps and moves toys through
+    /// <see cref="BuildInput"/>; Space is Ready. Battle: <see cref="BattleReplay"/> plays the result back at ×1 or ×2,
+    /// then Continue. The last battle of a run is shown too: the screen holds until Continue, then the router shows the
+    /// end screen. Online (M1-T6) the other benches are the teammates', their cursors and pings show, Continue and ×2
+    /// are votes, and Esc opens a menu without pausing.
     /// </summary>
     public sealed class RoundScreen : GameScreen
     {
@@ -21,16 +25,25 @@ namespace ToyLine.Game
         private BattleReport _shown;
         private BattleReport _dismissed;
         private double _battleTime;
+        private float _soloSpeed = 1f;
 
         public HudView Hud { get; private set; }
         public TableView Table { get; private set; }
         public BeltView Belt { get; private set; }
         public BenchView Bench { get; private set; }
+        public CursorsView Cursors { get; private set; }
         public HandView Hand { get; private set; }
         public BuildInput Builder { get; private set; }
         /// <summary>The battle on screen, null in Build.</summary>
         public BattleReplay Replay { get; private set; }
-        public float BattleSpeed { get; private set; }
+
+        /// <summary>Playback speed: the player's choice solo, ×2 online only when everyone voted for it.</summary>
+        public float BattleSpeed
+        {
+            get { return Session != null && Session.Online ? (Session.Fast ? 2f : 1f) : _soloSpeed; }
+        }
+
+        private GameSession Session { get { return Router.Session; } }
 
         /// <summary>The run ended in a battle the player has not dismissed yet: keep showing it.</summary>
         public override bool Holds
@@ -45,9 +58,10 @@ namespace ToyLine.Game
             Belt = new BeltView(root, BeltTop, BeltHeight, BeltMargin);
             Bench = new BenchView(root, cfg.Build.Frames, cfg.MaxPlayers, BenchBottom);
             Hud = new HudView(root, ToggleReady, Next, SetSpeed, () => Router.TogglePause());
+            Cursors = new CursorsView(root);
             Hand = new HandView(root);
             Builder = new BuildInput(this);
-            BattleSpeed = 1f;
+            _soloSpeed = 1f;
         }
 
         public override void OnShow()
@@ -57,18 +71,22 @@ namespace ToyLine.Game
             Replay = null;
             Table.ClearBattle();
             Builder.Cancel();
+            Hud.SetOnline(Session.Online);
+            Hand.Color = Look.PlayerColor(Session.LocalPlayer);
             Tick(0f);
         }
 
         public override void OnHide()
         {
             Hand.Hide();
+            Cursors.Hide();
             Builder.Cancel();
         }
 
         public override void Tick(float dt)
         {
             var run = Run;
+            Feedback();
             if (run.Phase == Phase.Build) BuildFrame();
             else BattleFrame(run, dt);
             PrimaryButton = run.Phase == Phase.Build ? Hud.ReadyButton : Hud.ContinueButton;
@@ -81,7 +99,20 @@ namespace ToyLine.Game
             if (Replay == null) return;
             Replay.PlayToEnd(e => Table.OnEvent(e, Replay));
             Table.Animate(10f, Replay);
-            Hud.ShowBattle(Run, Replay, BattleSpeed);
+            ShowBattleHud(Run);
+        }
+
+        /// <summary>Late answers from the host (shake, "snatched!") and the others' pings.</summary>
+        private void Feedback()
+        {
+            HandFeedback f;
+            while (Session.TakeFeedback(out f))
+            {
+                if (f == HandFeedback.Snatched) Hand.Snatched();
+                else Hand.Shake();
+            }
+            ToyLine.Core.Net.Ping ping;
+            while (Session.TakePing(out ping)) Hand.Ping(FromReference(new Vector2(ping.X, ping.Y)), Look.PlayerColor(ping.Player));
         }
 
         // ---------------------------------------------------------------- Build
@@ -89,7 +120,7 @@ namespace ToyLine.Game
         private void BuildFrame()
         {
             var run = Run;
-            int me = Sink.LocalPlayer;
+            int me = Session.LocalPlayer;
             if (Replay != null)
             {
                 Replay = null;
@@ -97,38 +128,69 @@ namespace ToyLine.Game
             }
             Vector2 pointer;
             bool hasPointer = ReadMouse(out pointer);
+            if (!Router.MenuOpen && Input.Ready.WasPressedThisFrame()) ToggleReady();
 
             Table.ShowToys(run, me, Builder.Dragging == BuildInput.DragKind.Toy ? Builder.DraggedToy : -1);
-            float fraction = Router.Clock != null ? (float)(Router.Clock.Pending * run.Config.TicksPerSecond) : 0f;
-            Belt.Show(run, Mathf.Clamp01(fraction));
-            Bench.Show(run, me);
+            Belt.Show(run, Mathf.Clamp01(Session.TickFraction), Session.Takes);
+            Bench.Show(run, me, Session.NameOf);
             Hud.ShowBuild(run, me);
 
+            var hand = Session.Hand;
             if (hasPointer)
             {
+                var local = ToLocal(pointer);
                 var moving = Builder.Dragging == BuildInput.DragKind.Toy ? run.FindToy(Builder.DraggedToy) : null;
-                Hand.Show(ToLocal(pointer), run.Players[me].Hand, moving != null ? moving.Parts : null);
+                Hand.Show(local, hand, moving != null ? moving.Parts : null);
+                Session.SendCursor(ToReference(local), hand);
             }
             else
             {
                 Hand.Hide();
             }
+            if (Session.Online) Cursors.Show(Session.Cursors, run, Session, FromReference, Time.unscaledDeltaTime);
         }
 
-        /// <summary>Feeds the mouse to <see cref="BuildInput"/>. False when there is no mouse.</summary>
+        /// <summary>Feeds the mouse to <see cref="BuildInput"/> (not while the online menu is open). False when there is no mouse.</summary>
         private bool ReadMouse(out Vector2 position)
         {
             var mouse = Mouse.current;
             position = Vector2.zero;
             if (mouse == null) return false;
             position = mouse.position.ReadValue();
+            if (Router.MenuOpen) return true;
             if (mouse.leftButton.wasPressedThisFrame) Builder.Press(position);
             if (mouse.leftButton.wasReleasedThisFrame) Builder.Release(position);
             if (mouse.rightButton.wasPressedThisFrame) Ping(position);
             return true;
         }
 
-        public void Ping(Vector2 screen) { Hand.Ping(ToLocal(screen)); }
+        /// <summary>Right click: a "!" here for everyone, on whatever is under the pointer (a part, a toy or a cell).</summary>
+        public void Ping(Vector2 screen)
+        {
+            var local = ToLocal(screen);
+            Hand.Ping(local);
+            var camera = Router.Canvas.worldCamera;
+            var target = PingTarget.Cell;
+            int id = -1;
+            int part = Run.Phase == Phase.Build ? Belt.PartAt(screen, camera) : 0;
+            int x, y;
+            if (part != 0)
+            {
+                target = PingTarget.Part;
+                id = part;
+            }
+            else if (Table.CellAt(screen, camera, out x, out y))
+            {
+                var toy = Run.ToyAt(x, y);
+                if (toy != null && Run.Phase == Phase.Build)
+                {
+                    target = PingTarget.Toy;
+                    id = toy.ToyId;
+                }
+                else id = y * Run.Config.Board.Columns + x;
+            }
+            Session.SendPing(target, id, ToReference(local));
+        }
 
         private Vector2 ToLocal(Vector2 screen)
         {
@@ -137,17 +199,32 @@ namespace ToyLine.Game
             return local;
         }
 
+        /// <summary>Local units of this screen → reference units (1920×1080, origin bottom-left), the same on every machine.</summary>
+        public Vector2 ToReference(Vector2 local)
+        {
+            var r = Root.rect;
+            return new Vector2((local.x - r.xMin) / r.width * ScreenRouter.ReferenceResolution.x, (local.y - r.yMin) / r.height * ScreenRouter.ReferenceResolution.y);
+        }
+
+        public Vector2 FromReference(Vector2 reference)
+        {
+            var r = Root.rect;
+            return new Vector2(r.xMin + reference.x / ScreenRouter.ReferenceResolution.x * r.width, r.yMin + reference.y / ScreenRouter.ReferenceResolution.y * r.height);
+        }
+
         private void ToggleReady()
         {
-            int me = Sink.LocalPlayer;
+            int me = Session.LocalPlayer;
             if (Run.Phase != Phase.Build) return;
-            Sink.Send(Command.SetReady(me, !Run.Players[me].Ready));
+            var result = Session.Send(Command.SetReady(me, !Run.Players[me].Ready));
+            if (!result.Accepted) Hand.Shake();
         }
 
         // ---------------------------------------------------------------- Battle
 
         private void BattleFrame(RunSession run, float dt)
         {
+            Cursors.Hide();
             if (run.LastBattle == null) return;
             if (run.LastBattle != _shown) StartBattle(run);
             Hand.Hide();
@@ -156,7 +233,13 @@ namespace ToyLine.Game
             _battleTime += battleDt;
             Replay.AdvanceTo((int)(_battleTime * run.Config.TicksPerSecond), e => Table.OnEvent(e, Replay));
             Table.Animate(battleDt, Replay);
-            Hud.ShowBattle(run, Replay, BattleSpeed);
+            ShowBattleHud(run);
+        }
+
+        private void ShowBattleHud(RunSession run)
+        {
+            if (Session.Online) Hud.ShowBattle(run, Replay, Session);
+            else Hud.ShowBattle(run, Replay, _soloSpeed);
         }
 
         private void StartBattle(RunSession run)
@@ -166,17 +249,25 @@ namespace ToyLine.Game
             Replay = new BattleReplay(_shown);
             Table.ShowBattle(Replay, run);
             Belt.Clear();
-            Bench.Show(run, Sink.LocalPlayer);
+            Bench.Show(run, Session.LocalPlayer, Session.NameOf);
         }
 
-        private void SetSpeed(float speed) { BattleSpeed = speed; }
+        /// <summary>Solo: ×1 or ×2. Online: the ×2 button turns our vote for ×2 on or off.</summary>
+        private void SetSpeed(float speed)
+        {
+            if (Session.Online) Session.VoteFast(!Session.VotedFast);
+            else _soloSpeed = speed;
+        }
 
-        /// <summary>Continue after the battle: the next round, or the end screen after the last battle of the run.</summary>
+        /// <summary>
+        /// Continue after the battle: the next round (online: our vote for it), or the end screen after the last
+        /// battle of the run.
+        /// </summary>
         private void Next()
         {
             if (Replay == null || !Replay.IsDone) return;
             if (Run.IsOver) _dismissed = Run.LastBattle;
-            else Sink.Continue();
+            else Session.Continue();
             Router.Sync();
         }
     }

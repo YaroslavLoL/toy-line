@@ -8,9 +8,11 @@ using UnityEngine.UI;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// Owns the run, its host and clock, and the UI. Shows the menu when there is no run, otherwise the screen for
+    /// Owns the game session (solo, hosting or joined) and the UI. Shows the menu when there is no session, the lobby or
+    /// the "game over" message for an online session between or after runs, otherwise the screen for
     /// <see cref="RunSession.Phase"/>; the pause overlay sits on top of everything.
-    /// Esc pauses (solo only): the clock and the active screen stop and <see cref="Time.timeScale"/> drops to 0.
+    /// Esc solo pauses: the clock and the active screen stop and <see cref="Time.timeScale"/> drops to 0. Esc online
+    /// opens the same overlay as a menu while the game goes on (others are still playing).
     /// </summary>
     public sealed class ScreenRouter : MonoBehaviour
     {
@@ -18,22 +20,28 @@ namespace ToyLine.Game
 
         private readonly Dictionary<Phase, GameScreen> _screens = new Dictionary<Phase, GameScreen>();
         private float _gameSpeed = 1f;
-        private LocalHost _host;
 
         public GameData Data { get; private set; }
-        public RunSession Run { get { return _host != null ? _host.Run : null; } }
-        /// <summary>Where screens send the player's actions. M0: the <see cref="LocalHost"/>.</summary>
-        public ICommandSink Sink { get { return _host; } }
-        public LocalHost Host { get { return _host; } }
-        public GameClock Clock { get; private set; }
+        public GameSession Session { get; private set; }
+        public RunSession Run { get { return Session != null ? Session.Run : null; } }
+        /// <summary>Where screens send the player's actions: the session.</summary>
+        public ICommandSink Sink { get { return Session; } }
+        /// <summary>The solo host (M0 tests drive a bot through it); null online.</summary>
+        public LocalHost Host { get { var solo = Session as SoloSession; return solo != null ? solo.Host : null; } }
+        /// <summary>The clock that ticks the run (solo and host); null on a client.</summary>
+        public GameClock Clock { get { return Session != null ? Session.Clock : null; } }
         public GameInput Input { get; private set; }
         public Canvas Canvas { get; private set; }
         public bool IsPaused { get; private set; }
+        /// <summary>The online Esc menu is open (the game is not paused).</summary>
+        public bool MenuOpen { get; private set; }
         public GameScreen Active { get; private set; }
 
         public MenuScreen Menu { get; private set; }
+        public LobbyScreen Lobby { get; private set; }
         public RoundScreen Round { get; private set; }
         public EndScreen End { get; private set; }
+        public EndedScreen Ended { get; private set; }
         public PauseOverlay Pause { get; private set; }
 
         /// <summary>Time.timeScale while the game is not paused. PlayMode tests raise it to play faster.</summary>
@@ -59,12 +67,14 @@ namespace ToyLine.Game
             var canvasRoot = (RectTransform)Canvas.transform;
             var screens = Ui.Rect(canvasRoot, "Screens").Stretch();
             Menu = Add(new MenuScreen(), screens);
+            Lobby = Add(new LobbyScreen(), screens);
             Round = Add(new RoundScreen(), screens);
             _screens[Phase.Build] = Round;
             _screens[Phase.Battle] = Round;
             End = Add(new EndScreen(), screens);
             _screens[Phase.Won] = End;
             _screens[Phase.Lost] = End;
+            Ended = Add(new EndedScreen(), screens);
 
             Pause = new PauseOverlay();
             Pause.Build(this, canvasRoot);
@@ -72,38 +82,64 @@ namespace ToyLine.Game
         }
 
         /// <summary>A solo run (M0): one player, the local host applies the commands at once.</summary>
-        public void NewRun(ulong seed)
+        public void NewRun(ulong seed) { Begin(new SoloSession(Data, seed)); }
+
+        /// <summary>Starts showing a session (online ones come from the menu, or from tests). The old one is left.</summary>
+        public void Begin(GameSession session)
         {
-            _host = new LocalHost(new RunSession(seed, 1, Data.Balance, Data.Catalog));
-            Clock = new GameClock(_host, Data.Balance.TicksPerSecond);
+            if (Session != null && Session != session) Session.Leave();
+            Session = session;
+            MenuOpen = false;
             SetPaused(false);
             Sync();
         }
 
-        /// <summary>Drops the run (M0 has no save) and shows the main menu.</summary>
+        /// <summary>Leaves the session (a host ends it for everyone; M0 has no save) and shows the main menu.</summary>
         public void ToMenu()
         {
-            _host = null;
-            Clock = null;
+            if (Session != null) Session.Leave();
+            Session = null;
+            MenuOpen = false;
             SetPaused(false);
             Sync();
         }
 
-        public void TogglePause() { SetPaused(!IsPaused); }
+        /// <summary>Esc: pause solo, the menu online (or close either).</summary>
+        public void TogglePause()
+        {
+            if (Session != null && Session.Online)
+            {
+                SetMenuOpen(!MenuOpen);
+                return;
+            }
+            SetPaused(!IsPaused);
+        }
 
         public void SetPaused(bool paused)
         {
-            IsPaused = paused && Run != null;
+            IsPaused = paused && Run != null && !Session.Online;
             Time.timeScale = IsPaused ? 0f : _gameSpeed;
             if (IsPaused) Pause.Show(Run);
+            else if (!MenuOpen) Pause.Hide();
+        }
+
+        private void SetMenuOpen(bool open)
+        {
+            MenuOpen = open && Session != null && Session.Online && Session.State == SessionState.Run;
+            if (MenuOpen) Pause.ShowOnline();
             else Pause.Hide();
         }
 
-        /// <summary>Makes the visible screen match the run's phase. Screens call it right after they change the run.</summary>
+        /// <summary>Makes the visible screen match the session. Screens call it right after they change the run.</summary>
         public void Sync()
         {
-            GameScreen wanted = Run == null ? Menu : _screens[Run.Phase];
-            if (Run != null && Active != null && Active != Menu && Active.Holds) wanted = Active;
+            GameScreen wanted;
+            if (Session == null) wanted = Menu;
+            else if (Session.State == SessionState.Ended) wanted = Ended;
+            else if (Session.State == SessionState.Lobby) wanted = Lobby;
+            else wanted = _screens[Run.Phase];
+            if (Session != null && Session.State == SessionState.Run && Active != null && Active != Menu && Active.Holds) wanted = Active;
+            if (MenuOpen && (Session == null || Session.State != SessionState.Run)) SetMenuOpen(false);
             if (wanted == Active) return;
             if (Active != null)
             {
@@ -126,8 +162,8 @@ namespace ToyLine.Game
 
         private void Update()
         {
-            if (Input.Pause.WasPressedThisFrame()) TogglePause();
-            if (!IsPaused && Clock != null) Clock.Advance(Time.deltaTime);
+            if (Input.Pause.WasPressedThisFrame() && Run != null && Session.State == SessionState.Run) TogglePause();
+            if (Session != null && !IsPaused) Session.Update(Time.deltaTime);
             Sync();
             if (!IsPaused) Active.Tick(Time.deltaTime);
         }
@@ -135,6 +171,7 @@ namespace ToyLine.Game
         private void OnDestroy()
         {
             if (Input != null) Input.Dispose();
+            if (Session != null) Session.Leave();
             Time.timeScale = 1f;
         }
 

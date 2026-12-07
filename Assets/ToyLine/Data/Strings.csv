@@ -41,3 +41,27 @@ end.victory,VICTORY
 end.defeat,DEFEAT
 end.round,Round {0} of {1}
 end.new_run,New Run
+bench.teammate_left,{0} · left
+hud.continue_votes,Continue {0}/{1}
+hud.fast_votes,×2 {0}/{1}
+hud.menu,Menu (Esc)
+hand.snatched,snatched!
+end.back_to_lobby,Back to lobby
+end.waiting_host,Waiting for the host…
+end.leave,Leave
+pause.online_title,MENU
+pause.online_info,The game goes on while this menu is open
+pause.leave_run,Leave run
+ended.title,Game over
+ended.host_left,Host left
+ended.menu,Main Menu
+lobby.title,LOBBY
+lobby.ready,Ready
+lobby.not_ready,Not ready
+lobby.you,{0} (you)
+lobby.host,{0} · host
+lobby.empty,Waiting for a player…
+lobby.start,Start
+lobby.leave,Leave
+lobby.waiting,Waiting for everyone to be ready
+lobby.connecting,Connecting…

@@ -6,7 +6,7 @@ using UnityEngine;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The 12×6 table. In Build it shows the team's toys (the player's own with a yellow border); in Battle the units of
+    /// The 12×6 table. In Build it shows the team's toys (bordered in their owner's color); in Battle the units of
     /// a <see cref="BattleReplay"/>, moving between cells with interpolation, flashing white when hit, with damage
     /// numbers, falling off the table when they die.
     /// </summary>
@@ -118,7 +118,7 @@ namespace ToyLine.Game
                     tile = new Tile(_pieces, "Toy " + toy.ToyId);
                     _toys.Add(toy.ToyId, tile);
                 }
-                tile.Set(Look.Toy(toy.Parts), Look.ToyBack(toy.Parts), toy.Owner == me ? Look.Player : Color.gray);
+                tile.Set(Look.Toy(toy.Parts), Look.ToyBack(toy.Parts), OwnerColor(run, toy.Owner));
                 tile.Root.At(new Vector2(0f, 1f), TileSize, TileOffset(toy.X, toy.Y));
                 tile.Visible = toy.ToyId != hiddenToy;
             }
@@ -129,6 +129,12 @@ namespace ToyLine.Game
                 _toys[id].Destroy();
                 _toys.Remove(id);
             }
+        }
+
+        /// <summary>A toy's border: its owner's color, grey once they left.</summary>
+        public static Color OwnerColor(RunSession run, int owner)
+        {
+            return owner < run.PlayerCount && run.Players[owner].Left ? Look.Left : Look.PlayerColor(owner);
         }
 
         public void HideToys()
@@ -146,7 +152,8 @@ namespace ToyLine.Game
             {
                 var tile = new Tile(_pieces, "Unit " + u.Id, hpBar: true, maxFont: u.Boss != null ? 22f : 18f);
                 var back = UnitBack(u, replay.Report, run);
-                tile.Set(UnitText(u, replay.Report, run), back, u.Side == Side.Team ? Look.Player : Look.Enemy);
+                var toy = u.Side == Side.Team && run != null ? run.FindToy(u.SourceId) : null;
+                tile.Set(UnitText(u, replay.Report, run), back, u.Side == Side.Enemy ? Look.Enemy : toy != null ? OwnerColor(run, toy.Owner) : Look.Player);
                 var view = new UnitView
                 {
                     Tile = tile,

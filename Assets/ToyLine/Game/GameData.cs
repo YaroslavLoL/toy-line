@@ -17,6 +17,8 @@ namespace ToyLine.Game
         public PartCatalog Catalog { get { return _catalog ?? (_catalog = PartCatalog.FromJson(parts.text)); } }
         public BalanceConfig Balance { get { return _balance ?? (_balance = BalanceConfig.FromJson(balance.text)); } }
         public string StringsCsv { get { return strings.text; } }
+        public string PartsJson { get { return parts.text; } }
+        public string BalanceJson { get { return balance.text; } }
 
         public bool IsComplete { get { return parts != null && balance != null && strings != null; } }
 
