@@ -71,7 +71,9 @@ namespace ToyLine.Game.Tests
             // The end: let the run lose its springs.
             _router.GameSpeed = 20f;
             _router.Round.FinishBattle();
-            for (int guard = 0; guard < 20000 && _router.Active != _router.End; guard++)
+            // A real-time limit, not a frame count: how many frames a run takes depends on the frame rate.
+            float giveUp = Time.realtimeSinceStartup + 90f;
+            while (_router.Active != _router.End && Time.realtimeSinceStartup < giveUp)
             {
                 if (run.Phase == Phase.Build && !run.Players[0].Ready) _router.Round.Hud.ReadyButton.onClick.Invoke();
                 else if (run.Phase != Phase.Build && _router.Round.Replay != null && _router.Round.Replay.Report == run.LastBattle)

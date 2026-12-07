@@ -158,7 +158,8 @@ namespace ToyLine.Game.Tests
             yield return null;
             var cfg = _router.Data.Balance;
             int battles = 0;
-            for (int guard = 0; guard < 20000 && !_router.Run.IsOver; guard++)
+            float giveUp = Time.realtimeSinceStartup + 60f;
+            while (!_router.Run.IsOver && Time.realtimeSinceStartup < giveUp)
             {
                 Assert.AreSame(_router.ScreenFor(_router.Run.Phase), _router.Active);
                 var run = _router.Run;
