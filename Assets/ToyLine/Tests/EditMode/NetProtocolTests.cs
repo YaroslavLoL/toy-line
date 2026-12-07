@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using ToyLine.Core.Net;
+
+namespace ToyLine.Core.Tests
+{
+    /// <summary>M1-T1: protocol messages on the wire, the data hash and the determinism probe.</summary>
+    public class NetProtocolTests
+    {
+        /// <summary>
+        /// The probe of the frozen fixtures (rules-parts.json, rules-balance.json). The same value must come out of
+        /// `dotnet test` (Linux, .NET 8) and Unity EditMode (macOS, Mono); a different value means this runtime does not
+        /// simulate like the others, and players on it could not play together.
+        /// </summary>
+        public const ulong GoldenProbe = 11858299567008190047UL;
+
+        /// <summary><see cref="DataHash"/> of the two frozen fixtures.</summary>
+        public const ulong GoldenFixturesHash = 14931180681902749581UL;
+
+        private static string Fixture(string name) { return File.ReadAllText(Path.Combine(TestData.FixturesDir, name)); }
+
+        private static IEnumerable<NetMessage> Samples()
+        {
+            var lobby = new LobbyState
+            {
+                Players = new List<LobbyPlayer>
+                {
+                    new LobbyPlayer { Index = 0, Name = "Host", Ready = true, Connected = true },
+                    new LobbyPlayer { Index = 1, Name = "Ïgor \"2\"", Ready = false, Connected = true },
+                },
+            };
+            yield return new Hello { Version = Protocol.Version, DataHash = ulong.MaxValue, Probe = 0x8000000000000001UL, Name = "Ярик" };
+            yield return new Welcome { Player = 2, Lobby = lobby };
+            yield return new Reject { Reason = "Different game version" };
+            yield return new Bye { Reason = "quit" };
+            yield return lobby;
+            yield return new LobbyReady { Ready = true };
+            yield return new Start { Seed = 18446744073709551557UL, Players = 4 };
+            yield return new BackToLobby();
+            yield return new Cmd { Seq = 7, Command = Command.PlaceOnFrame(1, 3, 1) };
+            yield return new CmdResult { Seq = 7, Accepted = false, Reason = "snatched" };
+            yield return new Step
+            {
+                Round = 3, BuildTick = 120, HashAfter = 12345678901234567890UL,
+                Commands = new List<Command> { Command.Grab(0, 41), Command.MoveToy(2, 5, 4, 1), Command.SetReady(1, true), Command.Scrap(3) },
+            };
+            yield return new Step { Round = 1, BuildTick = 0, Commands = new List<Command>() };
+            yield return new Continue { Round = 6 };
+            yield return new Vote { Kind = VoteKind.Fast, On = true };
+            yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Fast = new List<int>() };
+            yield return new PlayerLeft { Player = 3 };
+            yield return new Checksum { Round = 12, Battle = 1UL, State = ulong.MaxValue - 1 };
+            yield return new ResyncRequest { Round = 4, BuildTick = 640 };
+            yield return new Snapshot { State = "{\"round\":4,\"text\":\"a \\\"quoted\\\" value\"}" };
+            yield return new Cursor { Player = 1, X = 1919, Y = 0, Held = "saw", Stars = 3 };
+            yield return new Ping { Player = 2, Target = PingTarget.Toy, Id = 9, X = 4, Y = 5 };
+        }
+
+        [Test]
+        public void EveryMessageSurvivesTheWire()
+        {
+            foreach (var message in Samples())
+            {
+                string text = Wire.Write(message);
+                var back = Wire.Read(text);
+                Assert.AreEqual(message.GetType(), back.GetType(), text);
+                Assert.AreEqual(text, Wire.Write(back), "Write → Read → Write is stable");
+                StringAssert.StartsWith("{\"t\":\"" + message.GetType().Name + "\"", text);
+            }
+        }
+
+        [Test]
+        public void EveryMessageTypeIsListedAndSampled()
+        {
+            var all = typeof(NetMessage).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(NetMessage)) && !t.IsAbstract).ToList();
+            CollectionAssert.AreEquivalent(all, Wire.Messages, "Wire.Messages lists every NetMessage");
+            CollectionAssert.AreEquivalent(all, Samples().Select(m => m.GetType()).Distinct(), "this test samples every NetMessage");
+        }
+
+        [Test]
+        public void ValuesComeBackExactly()
+        {
+            var hello = (Hello)Wire.Read(Wire.Write(new Hello { Version = 1, DataHash = ulong.MaxValue, Probe = 1UL << 63, Name = "Ярик" }));
+            Assert.AreEqual(ulong.MaxValue, hello.DataHash);
+            Assert.AreEqual(1UL << 63, hello.Probe);
+            Assert.AreEqual("Ярик", hello.Name);
+
+            var step = (Step)Wire.Read(Wire.Write(new Step
+            {
+                Round = 2, BuildTick = 33, HashAfter = 0UL,
+                Commands = new List<Command> { Command.PlaceOnToy(1, 17), Command.Grab(0, 0) },
+            }));
+            Assert.AreEqual(0UL, step.HashAfter, "A hash of 0 is kept: only null is left out");
+            Assert.AreEqual(2, step.Commands.Count);
+            Assert.AreEqual(CommandType.Place, step.Commands[0].Type);
+            Assert.AreEqual(PlaceTarget.Toy, step.Commands[0].Target);
+            Assert.AreEqual(17, step.Commands[0].ToyId);
+            Assert.AreEqual(CommandType.Grab, step.Commands[1].Type);
+            Assert.AreEqual(0, step.Commands[1].InstanceId);
+
+            var noHash = (Step)Wire.Read(Wire.Write(new Step { Round = 1, BuildTick = 1, Commands = new List<Command>() }));
+            Assert.IsNull(noHash.HashAfter);
+        }
+
+        [Test]
+        public void DefaultsAreLeftOutToKeepMessagesSmall()
+        {
+            Assert.AreEqual("{\"t\":\"Step\",\"round\":1,\"buildTick\":5,\"commands\":[]}",
+                Wire.Write(new Step { Round = 1, BuildTick = 5, Commands = new List<Command>() }));
+            Assert.AreEqual("{\"t\":\"Cursor\",\"player\":2,\"x\":960,\"y\":540}", Wire.Write(new Cursor { Player = 2, X = 960, Y = 540 }));
+        }
+
+        [Test]
+        public void BadTextIsAFormatError()
+        {
+            Assert.Throws<FormatException>(() => Wire.Read("not json"));
+            Assert.Throws<FormatException>(() => Wire.Read("{\"round\":1}"), "no type");
+            Assert.Throws<FormatException>(() => Wire.Read("{\"t\":\"System.IO.File\"}"), "unknown type");
+            Assert.Throws<FormatException>(() => Wire.Read("{\"t\":\"Step\",\"round\":1,\"bogus\":2}"), "unknown field");
+            Assert.Throws<FormatException>(() => Wire.Read("{\"t\":\"Step\",\"round\":\"x\"}"), "wrong field type");
+            NetMessage m;
+            string error;
+            Assert.IsFalse(Wire.TryRead("[]", out m, out error));
+            Assert.IsNull(m);
+            Assert.IsNotEmpty(error);
+            Assert.IsTrue(Wire.TryRead("{\"t\":\"BackToLobby\"}", out m, out error));
+            Assert.IsInstanceOf<BackToLobby>(m);
+        }
+
+        [Test]
+        public void DataHashIgnoresFormattingButNotValues()
+        {
+            string parts = Fixture("rules-parts.json");
+            string balance = Fixture("rules-balance.json");
+            ulong h = DataHash.Of(parts, balance);
+
+            Assert.AreEqual(h, DataHash.Of(parts.Replace("\r\n", "\n").Replace("\n", "\r\n"), balance), "CRLF");
+            Assert.AreEqual(h, DataHash.Of(Newtonsoft.Json.Linq.JToken.Parse(parts).ToString(Newtonsoft.Json.Formatting.None), balance), "minified");
+            Assert.AreEqual(DataHash.Of("{\"a\":1,\"b\":[1,2]}"), DataHash.Of("{ \"b\" : [1, 2], \"a\" : 1 }"), "key order");
+
+            Assert.AreNotEqual(h, DataHash.Of(balance, parts), "the order of the files counts");
+            Assert.AreNotEqual(DataHash.Of("{\"a\":[1,2]}"), DataHash.Of("{\"a\":[2,1]}"), "array order counts");
+            var changed = Newtonsoft.Json.Linq.JObject.Parse(balance);
+            changed["lives"] = (int)changed["lives"] + 1;
+            Assert.AreNotEqual(h, DataHash.Of(parts, changed.ToString()), "one changed number");
+        }
+
+        [Test]
+        public void FixturesHashIsGolden()
+        {
+            Assert.AreEqual(GoldenFixturesHash, DataHash.Of(Fixture("rules-parts.json"), Fixture("rules-balance.json")),
+                "DataHash of the frozen fixtures changed: the canonical form or FNV changed (protocol change: bump Protocol.Version)");
+        }
+
+        [Test]
+        public void ProbeIsGoldenOnEveryRuntime()
+        {
+            ulong probe = DeterminismProbe.Compute(TestData.NewRulesConfig(), TestData.RulesCatalog);
+            Assert.AreEqual(probe, DeterminismProbe.Compute(TestData.NewRulesConfig(), TestData.RulesCatalog), "same runtime, same probe");
+            Assert.AreEqual(GoldenProbe, probe, "This runtime simulates the frozen run differently: online play with other platforms would desync");
+        }
+
+        [Test]
+        public void ProbeSeesARuleChange()
+        {
+            var config = TestData.NewRulesConfig();
+            ulong probe = DeterminismProbe.Compute(config, TestData.RulesCatalog);
+            config.Lives += 1;
+            Assert.AreNotEqual(probe, DeterminismProbe.Compute(config, TestData.RulesCatalog));
+        }
+    }
+}
