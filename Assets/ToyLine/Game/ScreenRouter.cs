@@ -65,6 +65,7 @@ namespace ToyLine.Game
         public void Init(GameData data)
         {
             Data = data;
+            World3D.Setup(Camera.main, transform);
             Platform = PlatformServices.Create();
             Input = new GameInput();
             Canvas = BuildCanvas();

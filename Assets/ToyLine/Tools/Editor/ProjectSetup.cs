@@ -13,7 +13,7 @@ using UnityEngine.SceneManagement;
 namespace ToyLine.Tools
 {
     /// <summary>
-    /// One-time, repeatable project setup (M0-T6), copied from Blind Lot: URP with the 2D Renderer assigned in Graphics and
+    /// One-time, repeatable project setup (M0-T6), copied from Blind Lot: URP (the Universal Renderer since M1.5) assigned in Graphics and
     /// every Quality level, Input System only, the Main scene in the build list, GameData, player resolution. Safe to run
     /// again. TextMeshPro essentials: see ImportTmpEssentials.
     /// Batchmode: <c>Unity -batchmode -quit -projectPath . -executeMethod ToyLine.Tools.ProjectSetup.Run</c>.
@@ -21,8 +21,11 @@ namespace ToyLine.Tools
     public static class ProjectSetup
     {
         private const string SettingsDir = "Assets/ToyLine/Settings";
-        private const string UrpPath = SettingsDir + "/URP2D.asset";
-        private const string RendererPath = SettingsDir + "/URP2D_Renderer.asset";
+        private const string UrpPath = SettingsDir + "/URP.asset";
+        private const string RendererPath = SettingsDir + "/URP_Renderer.asset";
+        /// <summary>Until M1.5 the project used URP's 2D Renderer; the pipeline asset keeps its GUID under the new name.</summary>
+        private const string Urp2DPath = SettingsDir + "/URP2D.asset";
+        private const string Renderer2DPath = SettingsDir + "/URP2D_Renderer.asset";
         private const string SceneDir = "Assets/ToyLine/Scenes";
         public const string MainScenePath = SceneDir + "/Main.unity";
         private const string DataDir = "Assets/ToyLine/Data";
@@ -38,7 +41,9 @@ namespace ToyLine.Tools
             EnsureFolder(SettingsDir);
             EnsureFolder(SceneDir);
 
-            var urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpPath) ?? CreateUrp2D();
+            MoveIfThere(Urp2DPath, UrpPath);
+            var urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpPath) ?? CreateUrp();
+            ConfigureUrp(urp);
             GraphicsSettings.defaultRenderPipeline = urp;
             int current = QualitySettings.GetQualityLevel();
             for (int i = 0; i < QualitySettings.names.Length; i++)
@@ -64,7 +69,7 @@ namespace ToyLine.Tools
             bool inputChanged = SetInputSystemOnly();
 
             AssetDatabase.SaveAssets();
-            Debug.Log("[ToyLine] Project setup done: URP 2D, game data, Main scene, player settings"
+            Debug.Log("[ToyLine] Project setup done: URP (Universal Renderer), game data, Main scene, player settings"
                 + (inputChanged ? "; Active Input Handling changed to Input System only, restart the editor" : ""));
         }
 
@@ -123,18 +128,75 @@ namespace ToyLine.Tools
             return true;
         }
 
-        /// <summary>Uses URP's own "Assets ▸ Create ▸ Rendering ▸ URP Asset (with 2D Renderer)", then moves the two assets.</summary>
-        private static UniversalRenderPipelineAsset CreateUrp2D()
+        private const string UrpMenu = "Assets/Create/Rendering/URP Asset (with Universal Renderer)";
+
+        /// <summary>Uses URP's own "Assets ▸ Create ▸ Rendering ▸ URP Asset (with Universal Renderer)", then moves the two assets.</summary>
+        private static UniversalRenderPipelineAsset CreateUrp()
         {
-            var before = new HashSet<string>(AssetDatabase.FindAssets("t:UniversalRenderPipelineAsset"));
-            if (!EditorApplication.ExecuteMenuItem("Assets/Create/Rendering/URP Asset (with 2D Renderer)"))
-                throw new InvalidOperationException("URP 2D menu item not found; is com.unity.render-pipelines.universal installed?");
-            string created = AssetDatabase.FindAssets("t:UniversalRenderPipelineAsset")
-                .Where(g => !before.Contains(g)).Select(AssetDatabase.GUIDToAssetPath).Single();
-            string createdRenderer = Path.Combine(Path.GetDirectoryName(created), Path.GetFileNameWithoutExtension(created) + "_Renderer.asset").Replace('\\', '/');
+            string created, createdRenderer;
+            CreateWithMenu(out created, out createdRenderer);
             Move(createdRenderer, RendererPath);
             Move(created, UrpPath);
             return AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpPath);
+        }
+
+        private static void CreateWithMenu(out string asset, out string renderer)
+        {
+            var before = new HashSet<string>(AssetDatabase.FindAssets("t:UniversalRenderPipelineAsset"));
+            if (!EditorApplication.ExecuteMenuItem(UrpMenu))
+                throw new InvalidOperationException("URP menu item not found; is com.unity.render-pipelines.universal installed?");
+            asset = AssetDatabase.FindAssets("t:UniversalRenderPipelineAsset")
+                .Where(g => !before.Contains(g)).Select(AssetDatabase.GUIDToAssetPath).Single();
+            renderer = Path.Combine(Path.GetDirectoryName(asset), Path.GetFileNameWithoutExtension(asset) + "_Renderer.asset").Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// M1.5-D1, the 3D look: the Universal Renderer (made by URP's own menu, so its resources are filled in) instead
+        /// of the 2D one, the main light's soft shadows over the table, MSAA ×4. The pipeline asset keeps its GUID, so
+        /// Graphics and Quality settings do not change.
+        /// </summary>
+        private static void ConfigureUrp(UniversalRenderPipelineAsset urp)
+        {
+            if (AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererPath) == null)
+            {
+                string created, createdRenderer;
+                CreateWithMenu(out created, out createdRenderer);
+                Move(createdRenderer, RendererPath);
+                AssetDatabase.DeleteAsset(created);
+            }
+            var renderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererPath);
+            var so = new SerializedObject(urp);
+            var list = so.FindProperty("m_RendererDataList");
+            list.arraySize = 1;
+            list.GetArrayElementAtIndex(0).objectReferenceValue = renderer;
+            Set(so, "m_DefaultRendererIndex", 0);
+            Set(so, "m_MSAA", 4);
+            Set(so, "m_SupportsHDR", true);
+            Set(so, "m_MainLightRenderingMode", 1);
+            Set(so, "m_MainLightShadowsSupported", true);
+            Set(so, "m_MainLightShadowmapResolution", 2048);
+            Set(so, "m_SoftShadowsSupported", true);
+            Set(so, "m_ShadowCascadeCount", 1);
+            Set(so, "m_ShadowDistance", 40f);
+            if (so.ApplyModifiedPropertiesWithoutUndo()) EditorUtility.SetDirty(urp);
+            if (AssetDatabase.LoadMainAssetAtPath(Renderer2DPath) != null) AssetDatabase.DeleteAsset(Renderer2DPath);
+        }
+
+        private static void Set(SerializedObject so, string field, int value)
+        {
+            var p = so.FindProperty(field);
+            if (p == null) Debug.LogWarning("[ToyLine] URP asset has no " + field);
+            else if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = value != 0;
+            else p.intValue = value;
+        }
+
+        private static void Set(SerializedObject so, string field, bool value) { Set(so, field, value ? 1 : 0); }
+
+        private static void Set(SerializedObject so, string field, float value)
+        {
+            var p = so.FindProperty(field);
+            if (p == null) Debug.LogWarning("[ToyLine] URP asset has no " + field);
+            else p.floatValue = value;
         }
 
         private static void CreateMainScene()
