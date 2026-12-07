@@ -14,4 +14,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: ToyLine.Game::ToyLine.Game.GameData
   parts: {fileID: 4900000, guid: 7bcae31caba8e44d6aa4445a9b611eee, type: 3}
   balance: {fileID: 4900000, guid: c1425cd0fb9d14562a7d8411029d8841, type: 3}
+  arenas: {fileID: 4900000, guid: eae39a15f65c4066937cb50b2223e8d9, type: 3}
   strings: {fileID: 4900000, guid: 415037d91cf594f178a5ff9997eb69b5, type: 3}

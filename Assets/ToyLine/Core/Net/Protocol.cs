@@ -25,7 +25,7 @@ namespace ToyLine.Core.Net
     public sealed class Hello : NetMessage
     {
         public int Version;
-        /// <summary><see cref="DataHash"/> of parts.json and balance.json.</summary>
+        /// <summary><see cref="DataHash"/> of parts.json, balance.json and arenas.json.</summary>
         public ulong DataHash;
         /// <summary><see cref="DeterminismProbe"/>: does this build simulate exactly like the host's?</summary>
         public ulong Probe;

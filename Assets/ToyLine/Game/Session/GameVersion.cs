@@ -27,7 +27,7 @@ namespace ToyLine.Game
         private static void Compute(GameData data)
         {
             if (_for == data) return;
-            _dataHash = Core.Net.DataHash.Of(data.PartsJson, data.BalanceJson);
+            _dataHash = Core.Net.DataHash.Of(data.PartsJson, data.BalanceJson, data.ArenasJson);
             _probe = DeterminismProbe.Compute(data.Balance, data.Catalog);
             _for = data;
         }

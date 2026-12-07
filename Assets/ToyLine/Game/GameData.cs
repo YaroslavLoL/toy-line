@@ -9,24 +9,30 @@ namespace ToyLine.Game
     {
         [SerializeField] private TextAsset parts;
         [SerializeField] private TextAsset balance;
+        [SerializeField] private TextAsset arenas;
         [SerializeField] private TextAsset strings;
 
         private PartCatalog _catalog;
         private BalanceConfig _balance;
+        private ArenaCatalog _arenas;
 
         public PartCatalog Catalog { get { return _catalog ?? (_catalog = PartCatalog.FromJson(parts.text)); } }
         public BalanceConfig Balance { get { return _balance ?? (_balance = BalanceConfig.FromJson(balance.text)); } }
+        /// <summary>The arena maps; needs <see cref="Balance"/>'s arena section to check them.</summary>
+        public ArenaCatalog Arenas { get { return _arenas ?? (_arenas = ArenaCatalog.FromJson(arenas.text, Balance.Arena)); } }
         public string StringsCsv { get { return strings.text; } }
         public string PartsJson { get { return parts.text; } }
         public string BalanceJson { get { return balance.text; } }
+        public string ArenasJson { get { return arenas.text; } }
 
-        public bool IsComplete { get { return parts != null && balance != null && strings != null; } }
+        public bool IsComplete { get { return parts != null && balance != null && arenas != null && strings != null; } }
 
         private void OnEnable()
         {
             // Rebuild from the files after a domain reload or an edit in the inspector.
             _catalog = null;
             _balance = null;
+            _arenas = null;
         }
 
         private void OnValidate() { OnEnable(); }

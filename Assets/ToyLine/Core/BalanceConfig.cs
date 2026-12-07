@@ -113,6 +113,9 @@ namespace ToyLine.Core
         /// <summary>Toys a player may field, by round.</summary>
         public List<ByRound<int>> ToyLimit;
         public BoardConfig Board;
+        /// <summary>The arena fight (M1.5). Optional until the grid battle goes (A4); then required.</summary>
+        public ArenaConfig Arena;
+        public HeroConfig Hero;
         public BattleConfig Battle;
         public SynergyConfig Synergy;
         public ArmyConfig Army;
@@ -183,6 +186,9 @@ namespace ToyLine.Core
             }
             CheckTable(e, "toyLimit", ToyLimit, v => v >= 1);
             if (Board == null || Board.Columns < 2 || Board.Rows < 1 || Board.TeamColumns < 1 || Board.TeamColumns >= Board.Columns) e.Add("board invalid");
+            if (Arena != null) e.AddRange(Arena.Validate());
+            if (Hero != null) e.AddRange(Hero.Validate());
+            if ((Arena == null) != (Hero == null)) e.Add("arena and hero come together");
             if (Battle == null || Battle.MaxTicks < 1 || Battle.RetargetTicks < 1 || Battle.RegenTicks < 1 || Battle.MinInterval < 1) e.Add("battle invalid");
             if (Synergy == null) e.Add("synergy missing");
             else

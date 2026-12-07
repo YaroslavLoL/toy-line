@@ -15,6 +15,7 @@ namespace ToyLine.Core.Tests
         private static BalanceConfig _config;
         private static PartCatalog _rulesCatalog;
         private static BalanceConfig _rulesConfig;
+        private static ArenaCatalog _arenas;
 
         public static string DataDir
         {
@@ -70,6 +71,12 @@ namespace ToyLine.Core.Tests
         public static BalanceConfig Config
         {
             get { return _config ?? (_config = NewConfig()); }
+        }
+
+        /// <summary>The shipped arenas.json, checked against the shipped balance (shared; tests must not modify it).</summary>
+        public static ArenaCatalog Arenas
+        {
+            get { return _arenas ?? (_arenas = ArenaCatalog.FromJson(ReadText("arenas.json"), Config.Arena)); }
         }
 
         /// <summary>

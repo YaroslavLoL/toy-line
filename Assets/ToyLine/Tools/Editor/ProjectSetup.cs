@@ -214,7 +214,7 @@ namespace ToyLine.Tools
             if (!EditorSceneManager.SaveScene(scene, MainScenePath)) throw new IOException("Could not save " + MainScenePath);
         }
 
-        /// <summary>GameData.asset pointing at parts.json, balance.json and Strings.csv.</summary>
+        /// <summary>GameData.asset pointing at parts.json, balance.json, arenas.json and Strings.csv.</summary>
         private static GameData EnsureGameData()
         {
             var data = AssetDatabase.LoadAssetAtPath<GameData>(GameDataPath);
@@ -226,6 +226,7 @@ namespace ToyLine.Tools
             var so = new SerializedObject(data);
             AssignText(so, "parts", DataDir + "/parts.json");
             AssignText(so, "balance", DataDir + "/balance.json");
+            AssignText(so, "arenas", DataDir + "/arenas.json");
             AssignText(so, "strings", DataDir + "/Strings.csv");
             if (so.ApplyModifiedPropertiesWithoutUndo()) EditorUtility.SetDirty(data);
             return data;

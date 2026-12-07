@@ -1,0 +1,49 @@
+{
+  "arenas": [
+    {
+      "id": "library",
+      "boss": false,
+      "obstacles": [
+        { "shape": "Box",   "look": "Book",  "x": 6600,  "y": 7000, "w": 1600, "d": 1200 },
+        { "shape": "Box",   "look": "Book",  "x": 9400,  "y": 2000, "w": 1600, "d": 1200 },
+        { "shape": "Box",   "look": "Book",  "x": 8000,  "y": 4500, "w": 1200, "d": 1000 },
+        { "shape": "Round", "look": "Cup",   "x": 5900,  "y": 2500, "r": 600 },
+        { "shape": "Round", "look": "Spool", "x": 10200, "y": 6400, "r": 500 }
+      ]
+    },
+    {
+      "id": "tea_time",
+      "boss": false,
+      "obstacles": [
+        { "shape": "Round", "look": "Cup",   "x": 8000,  "y": 4500, "r": 900 },
+        { "shape": "Round", "look": "Cup",   "x": 6000,  "y": 6900, "r": 550 },
+        { "shape": "Round", "look": "Cup",   "x": 10000, "y": 2100, "r": 550 },
+        { "shape": "Box",   "look": "Block", "x": 6000,  "y": 2200, "w": 800, "d": 800 },
+        { "shape": "Box",   "look": "Block", "x": 10000, "y": 6800, "w": 800, "d": 800 }
+      ]
+    },
+    {
+      "id": "blocks",
+      "boss": false,
+      "obstacles": [
+        { "shape": "Box",   "look": "Ruler", "x": 8000,  "y": 4500, "w": 400,  "d": 3000 },
+        { "shape": "Box",   "look": "Block", "x": 5800,  "y": 7000, "w": 1000, "d": 1000 },
+        { "shape": "Box",   "look": "Block", "x": 5800,  "y": 2000, "w": 1000, "d": 1000 },
+        { "shape": "Box",   "look": "Block", "x": 10200, "y": 7000, "w": 1000, "d": 1000 },
+        { "shape": "Box",   "look": "Block", "x": 10200, "y": 2000, "w": 1000, "d": 1000 },
+        { "shape": "Box",   "look": "Block", "x": 5900,  "y": 4500, "w": 1000, "d": 1000 },
+        { "shape": "Box",   "look": "Block", "x": 10100, "y": 4500, "w": 1000, "d": 1000 }
+      ]
+    },
+    {
+      "id": "boss_hall",
+      "boss": true,
+      "obstacles": [
+        { "shape": "Box",   "look": "Book",  "x": 8000, "y": 8200, "w": 2000, "d": 1600 },
+        { "shape": "Box",   "look": "Book",  "x": 8000, "y": 800,  "w": 2000, "d": 1600 },
+        { "shape": "Round", "look": "Cup",   "x": 6500, "y": 4500, "r": 500 },
+        { "shape": "Round", "look": "Spool", "x": 9500, "y": 4500, "r": 500 }
+      ]
+    }
+  ]
+}

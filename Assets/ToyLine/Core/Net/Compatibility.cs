@@ -38,7 +38,7 @@ namespace ToyLine.Core.Net
     }
 
     /// <summary>
-    /// The hash of the game's data (parts.json, balance.json) that the handshake compares. It hashes the parsed JSON
+    /// The hash of the game's data (parts.json, balance.json, arenas.json) that the handshake compares. It hashes the parsed JSON
     /// in a canonical form (keys sorted, no whitespace), so line endings, indentation and key order in a checkout do
     /// not change it, while any changed value does.
     /// </summary>
