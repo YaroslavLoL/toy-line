@@ -16,6 +16,8 @@ namespace ToyLine.Game
     public sealed class CursorsView
     {
         public const float InterpolateSeconds = 0.1f;
+        private const float PartW = 120f;
+        private const float PartH = 50f;
 
         private sealed class View
         {
@@ -106,7 +108,7 @@ namespace ToyLine.Game
             var label = Ui.Label(root, "Name", name, Ui.Small - 4f, TextAlignmentOptions.TopLeft, color);
             label.rectTransform.At(new Vector2(0.5f, 0.5f), new Vector2(220f, 30f), new Vector2(118f, -22f));
             var part = new Tile(root, "Part");
-            part.Root.At(new Vector2(0.5f, 0.5f), new Vector2(BeltView.TileW * 0.8f, BeltView.TileH * 0.8f), new Vector2(14f + BeltView.TileW * 0.4f, -46f - BeltView.TileH * 0.4f));
+            part.Root.At(new Vector2(0.5f, 0.5f), new Vector2(PartW, PartH), new Vector2(14f + PartW * 0.5f, -46f - PartH * 0.5f));
             part.Visible = false;
             return new View { Root = root, Dot = dot, Name = label, Part = part };
         }

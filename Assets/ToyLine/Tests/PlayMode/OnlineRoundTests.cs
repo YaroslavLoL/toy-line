@@ -47,11 +47,6 @@ namespace ToyLine.Game.Tests
         private Camera Cam { get { return _router.Canvas.worldCamera; } }
         private RoundScreen Round { get { return _router.Round; } }
 
-        private static Vector2 Center(RectTransform rt, Camera cam)
-        {
-            return RectTransformUtility.WorldToScreenPoint(cam, rt.TransformPoint(rt.rect.center));
-        }
-
         private NetClient HeadlessClient(string name)
         {
             var c = new NetClient(_net.CreateEnd(name), Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), name);
@@ -271,27 +266,27 @@ namespace ToyLine.Game.Tests
             yield return JoinAsClient(host, 8);
             var session = (ClientSession)_router.Session;
             var run = session.Run;
-            yield return Until(() => run.Belt.Any(p => Round.Belt.PartTile(p.InstanceId) != null), 10f, "a part on the client's belt");
+            yield return Until(() => run.Belt.Any(p => Round.Belt.Shows(p.InstanceId)), 10f, "a part on the client's belt");
 
             // Optimistic grab: in hand at once, gone from the belt, while the run has not seen it yet.
-            int id = run.Belt.Last(p => Round.Belt.PartTile(p.InstanceId) != null).InstanceId;
-            Round.Builder.Press(Center(Round.Belt.PartTile(id), Cam));
+            int id = run.Belt.Last(p => Round.Belt.Shows(p.InstanceId)).InstanceId;
+            Round.Builder.Press(Round.Belt.PartPoint(id, Cam));
             Assert.IsTrue(Round.Builder.LastResult.Accepted);
             Assert.IsFalse(session.Hand.IsEmpty, "in hand at once");
             Assert.IsTrue(run.Players[1].Hand.IsEmpty, "the run waits for the host");
             yield return null;
-            Assert.IsNull(Round.Belt.PartTile(id), "hidden on the belt");
+            Assert.IsFalse(Round.Belt.Shows(id), "hidden on the belt");
             yield return Until(() => !run.Players[1].Hand.IsEmpty, 5f, "the host's step puts it in the run");
-            Round.Builder.Release(Center(Round.Bench.Bin, Cam));
+            Round.Builder.Release(Round.Bench.BinPoint(Cam));
             Assert.IsTrue(session.Hand.IsEmpty);
             yield return Until(() => run.Players[1].Hand.IsEmpty && session.Prediction.Count == 0, 5f, "scrapped");
 
             // Snatched: the host's player takes a part the client still sees on its belt.
-            Func<BeltPart> onBoth = () => run.Belt.LastOrDefault(p => Round.Belt.PartTile(p.InstanceId) != null && host.Run.FindOnBelt(p.InstanceId) != null);
+            Func<BeltPart> onBoth = () => run.Belt.LastOrDefault(p => Round.Belt.Shows(p.InstanceId) && host.Run.FindOnBelt(p.InstanceId) != null);
             yield return Until(() => onBoth() != null, 10f, "a part on both belts");
             int contested = onBoth().InstanceId;
             Assert.IsTrue(host.Send(Command.Grab(0, contested)).Accepted);
-            Round.Builder.Press(Center(Round.Belt.PartTile(contested), Cam));
+            Round.Builder.Press(Round.Belt.PartPoint(contested, Cam));
             Assert.IsTrue(Round.Builder.LastResult.Accepted, "the client did not know yet");
             yield return Until(() => Round.Hand.ShowsSnatched, 5f, "snatched!");
             Assert.IsTrue(session.Hand.IsEmpty, "rolled back");

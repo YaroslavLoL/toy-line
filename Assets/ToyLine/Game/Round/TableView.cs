@@ -6,19 +6,37 @@ using UnityEngine;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The 12×6 table. In Build it shows the team's toys (bordered in their owner's color); in Battle the units of
-    /// a <see cref="BattleReplay"/>, moving between cells with interpolation, flashing white when hit, with damage
-    /// numbers, falling off the table when they die.
+    /// The 12×6 board. In Build the team's toys stand on it as 3D models on bases in their owner's colour, and screen
+    /// points are picked through the table's plane, a toy by its shape first (so pointing at a tall toy's head still
+    /// picks that toy). In Battle, until M1.5-D4, the units of a <see cref="BattleReplay"/> are the M0 tiles drawn over
+    /// their 3D cells, moving between cells with interpolation, flashing white when hit, with damage numbers, falling
+    /// off the table when they die.
     /// </summary>
     public sealed class TableView
     {
-        public const float CellW = 132f;
-        public const float CellH = 86f;
-        public const float Gap = 3f;
+        public static readonly Vector2 TileSize = new Vector2(112f, 76f);
         private const float FloaterSeconds = 0.8f;
         private const float FlashSeconds = 0.15f;
         private const float DeathSeconds = 0.6f;
         private const float TeleportSeconds = 0.15f;
+
+        private sealed class ToyModel
+        {
+            public GameObject Go;
+            public PartStack Head;
+            public PartStack Body;
+            public PartStack Tool;
+            public Color Color;
+            public int X = -1;
+            public int Y = -1;
+            /// <summary>The model's bounds around its origin; add its position for the world bounds.</summary>
+            public Bounds Local;
+
+            public Bounds World
+            {
+                get { var b = Local; b.center += Go.transform.position; return b; }
+            }
+        }
 
         private sealed class UnitView
         {
@@ -40,67 +58,91 @@ namespace ToyLine.Game
             public float Age;
         }
 
-        private readonly int _cols;
-        private readonly int _rows;
+        private readonly RoundWorld _world;
+        private readonly Camera _camera;
         private readonly int _ticksPerSecond;
+        private readonly Transform _models;
         private readonly RectTransform _pieces;
         private readonly RectTransform _effects;
-        private readonly Dictionary<int, Tile> _toys = new Dictionary<int, Tile>();
+        private readonly Dictionary<int, ToyModel> _toys = new Dictionary<int, ToyModel>();
         private readonly List<UnitView> _units = new List<UnitView>();
         private readonly List<Floater> _floaters = new List<Floater>();
 
-        public TableView(RectTransform parent, BoardConfig board, int ticksPerSecond, float top)
+        public TableView(RectTransform parent, RoundWorld world, Camera camera, int ticksPerSecond)
         {
-            _cols = board.Columns;
-            _rows = board.Rows;
+            _world = world;
+            _camera = camera;
             _ticksPerSecond = ticksPerSecond;
-            Root = Ui.Rect(parent, "Table").At(new Vector2(0.5f, 1f), new Vector2(_cols * CellW, _rows * CellH), new Vector2(0f, -top));
-            var cells = Ui.Rect(Root, "Cells").Stretch();
-            for (int y = 0; y < _rows; y++)
-                for (int x = 0; x < _cols; x++)
-                {
-                    var cell = Ui.Panel(cells, "Cell " + x + "," + y, x < board.TeamColumns ? Look.TeamHalf : Look.EnemyHalf).rectTransform;
-                    cell.At(new Vector2(0f, 1f), TileSize, TileOffset(x, y));
-                }
+            _models = new GameObject("Toys").transform;
+            _models.SetParent(world.Root, false);
+            Root = Ui.Rect(parent, "Battle").Stretch();
             _pieces = Ui.Rect(Root, "Pieces").Stretch();
             _effects = Ui.Rect(Root, "Effects").Stretch();
         }
 
+        /// <summary>The battle's UI layer (until M1.5-D4).</summary>
         public RectTransform Root { get; private set; }
-        public static Vector2 TileSize { get { return new Vector2(CellW - 2f * Gap, CellH - 2f * Gap); } }
-        public int ToyTiles { get { int n = 0; foreach (var t in _toys.Values) if (t.Visible) n++; return n; } }
+        public int ToysShown { get { int n = 0; foreach (var t in _toys.Values) if (t.Go.activeSelf) n++; return n; } }
         public int UnitTiles { get { return _units.Count; } }
         public int Floaters { get { return _floaters.Count; } }
 
-        /// <summary>Top-left of a tile in cell (x, y), relative to the table's top-left corner; x and y may be fractional.</summary>
-        public static Vector2 TileOffset(float x, float y) { return new Vector2(x * CellW + Gap, -(y * CellH + Gap)); }
-
-        public RectTransform ToyTile(int toyId)
+        public bool ShowsToy(int toyId)
         {
-            Tile tile;
-            return _toys.TryGetValue(toyId, out tile) && tile.Visible ? tile.Root : null;
+            ToyModel model;
+            return _toys.TryGetValue(toyId, out model) && model.Go.activeSelf;
         }
 
-        /// <summary>The cell under a screen point, if any.</summary>
+        /// <summary>The model of a toy on the board, null if it is not shown (tests).</summary>
+        public GameObject ToyModelOf(int toyId)
+        {
+            ToyModel model;
+            return _toys.TryGetValue(toyId, out model) && model.Go.activeSelf ? model.Go : null;
+        }
+
+        /// <summary>The cell under a screen point: where the pointer meets the table.</summary>
         public bool CellAt(Vector2 screen, Camera camera, out int x, out int y)
         {
             x = y = -1;
-            Vector2 local;
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(Root, screen, camera, out local)) return false;
-            float fx = local.x - Root.rect.xMin;
-            float fy = Root.rect.yMax - local.y;
-            if (fx < 0f || fy < 0f) return false;
-            x = (int)(fx / CellW);
-            y = (int)(fy / CellH);
-            return x < _cols && y < _rows;
+            Vector3 point;
+            return RoundWorld.OnPlane(camera.ScreenPointToRay(screen), 0f, out point) && _world.CellOf(point, out x, out y);
         }
 
-        /// <summary>Screen point of a cell's center, for tests.</summary>
-        public Vector2 CellCenter(int x, int y, Camera camera)
+        /// <summary>The toy whose model is under a screen point (the nearest), or −1; <paramref name="except"/> is skipped.</summary>
+        public int ToyAt(Vector2 screen, Camera camera, int except = -1)
         {
-            var local = new Vector3(Root.rect.xMin + (x + 0.5f) * CellW, Root.rect.yMax - (y + 0.5f) * CellH, 0f);
-            return RectTransformUtility.WorldToScreenPoint(camera, Root.TransformPoint(local));
+            var ray = camera.ScreenPointToRay(screen);
+            int best = -1;
+            float nearest = float.MaxValue;
+            foreach (var kv in _toys)
+            {
+                if (kv.Key == except || !kv.Value.Go.activeSelf) continue;
+                float distance;
+                if (kv.Value.World.IntersectRay(ray, out distance) && distance < nearest)
+                {
+                    nearest = distance;
+                    best = kv.Key;
+                }
+            }
+            return best;
         }
+
+        /// <summary>Where a toy let go at a screen point goes: the cell of the toy pointed at, else the cell under the pointer.</summary>
+        public bool TargetCell(Vector2 screen, Camera camera, int movingToy, out int x, out int y)
+        {
+            int other = ToyAt(screen, camera, movingToy);
+            if (other >= 0)
+            {
+                x = _toys[other].X;
+                y = _toys[other].Y;
+                return true;
+            }
+            return CellAt(screen, camera, out x, out y);
+        }
+
+        /// <summary>Screen point of a cell's middle on the table, for tests.</summary>
+        public Vector2 CellCenter(int x, int y, Camera camera) { return RoundWorld.ScreenOf(camera, _world.CellPoint(x, y)); }
+
+        public Vector3 CellPoint(int x, int y) { return _world.CellPoint(x, y); }
 
         // ---------------------------------------------------------------- Build
 
@@ -112,26 +154,34 @@ namespace ToyLine.Game
             foreach (var toy in run.Toys)
             {
                 seen.Add(toy.ToyId);
-                Tile tile;
-                if (!_toys.TryGetValue(toy.ToyId, out tile))
+                var color = OwnerColor(run, toy.Owner);
+                ToyModel model;
+                if (!_toys.TryGetValue(toy.ToyId, out model) || !Same(model, toy.Parts, color))
                 {
-                    tile = new Tile(_pieces, "Toy " + toy.ToyId);
-                    _toys.Add(toy.ToyId, tile);
+                    if (model != null) Object.Destroy(model.Go);
+                    model = Build(toy.Parts, color);
+                    model.Go.name = "Toy " + toy.ToyId;
+                    _toys[toy.ToyId] = model;
                 }
-                tile.Set(Look.Toy(toy.Parts), Look.ToyBack(toy.Parts), OwnerColor(run, toy.Owner));
-                tile.Root.At(new Vector2(0f, 1f), TileSize, TileOffset(toy.X, toy.Y));
-                tile.Visible = toy.ToyId != hiddenToy;
+                if (model.X != toy.X || model.Y != toy.Y)
+                {
+                    model.X = toy.X;
+                    model.Y = toy.Y;
+                    model.Go.transform.localPosition = _world.CellPoint(toy.X, toy.Y);
+                }
+                bool visible = toy.ToyId != hiddenToy;
+                if (model.Go.activeSelf != visible) model.Go.SetActive(visible);
             }
             var gone = new List<int>();
             foreach (var id in _toys.Keys) if (!seen.Contains(id)) gone.Add(id);
             foreach (var id in gone)
             {
-                _toys[id].Destroy();
+                Object.Destroy(_toys[id].Go);
                 _toys.Remove(id);
             }
         }
 
-        /// <summary>A toy's border: its owner's color, grey once they left.</summary>
+        /// <summary>A toy's base: its owner's colour, grey once they left.</summary>
         public static Color OwnerColor(RunSession run, int owner)
         {
             return owner < run.PlayerCount && run.Players[owner].Left ? Look.Left : Look.PlayerColor(owner);
@@ -139,8 +189,26 @@ namespace ToyLine.Game
 
         public void HideToys()
         {
-            foreach (var tile in _toys.Values) tile.Visible = false;
+            foreach (var model in _toys.Values)
+                if (model.Go.activeSelf) model.Go.SetActive(false);
         }
+
+        private ToyModel Build(ToyBlueprint parts, Color color)
+        {
+            var go = ToyKit.Toy(parts, color, _models);
+            var local = ToyKit.Bounds(go);
+            local.center -= go.transform.position;
+            // A little wider than the model: easier to point at, still inside its cell.
+            local.size = new Vector3(Mathf.Max(local.size.x, 0.8f), local.size.y, Mathf.Max(local.size.z, 0.8f));
+            return new ToyModel { Go = go, Head = parts.Head, Body = parts.Body, Tool = parts.Tool, Color = color, Local = local };
+        }
+
+        private static bool Same(ToyModel m, ToyBlueprint parts, Color color)
+        {
+            return Same(m.Head, parts.Head) && Same(m.Body, parts.Body) && Same(m.Tool, parts.Tool) && m.Color == color;
+        }
+
+        private static bool Same(PartStack a, PartStack b) { return a.Def == b.Def && a.Stars == b.Stars; }
 
         // ---------------------------------------------------------------- Battle
 
@@ -150,7 +218,7 @@ namespace ToyLine.Game
             ClearBattle();
             foreach (var u in replay.Units)
             {
-                var tile = new Tile(_pieces, "Unit " + u.Id, hpBar: true, maxFont: u.Boss != null ? 22f : 18f);
+                var tile = new Tile(_pieces, "Unit " + u.Id, hpBar: true, maxFont: u.Boss != null ? 20f : 16f);
                 var back = UnitBack(u, replay.Report, run);
                 var toy = u.Side == Side.Team && run != null ? run.FindToy(u.SourceId) : null;
                 tile.Set(UnitText(u, replay.Report, run), back, u.Side == Side.Enemy ? Look.Enemy : toy != null ? OwnerColor(run, toy.Owner) : Look.Player);
@@ -234,7 +302,7 @@ namespace ToyLine.Game
 
         public bool IsUnitVisible(int unitId) { return unitId < _units.Count && _units[unitId].Tile.Visible; }
 
-        /// <summary>The cell a unit tile is at or moving to.</summary>
+        /// <summary>The cell a unit is at or moving to.</summary>
         public Vector2 UnitCell(int unitId) { return _units[unitId].To; }
 
         public void ClearBattle()
@@ -251,17 +319,20 @@ namespace ToyLine.Game
             return Vector2.Lerp(view.From, view.To, Mathf.Clamp01(view.MoveTime / view.MoveDuration));
         }
 
-        private static void Place(UnitView view, Vector2 cell)
+        /// <summary>The tile over the middle of its 3D cell (between two cells while moving).</summary>
+        private void Place(UnitView view, Vector2 cell)
         {
-            view.Tile.Root.At(new Vector2(0f, 1f), TileSize, TileOffset(cell.x, cell.y));
+            Vector2 local;
+            RoundWorld.LocalOf(_camera, Root, _world.CellPoint(cell.x, cell.y), out local);
+            view.Tile.Root.At(Ui.Center, TileSize, local);
         }
 
         private void Float(UnitView view, string text, Color color)
         {
             var label = Ui.Label(_effects, "Floater", text, Ui.Body, TextAlignmentOptions.Center, color);
             label.fontStyle = FontStyles.Bold;
-            var start = view.Tile.Root.anchoredPosition + new Vector2(TileSize.x * 0.5f, -TileSize.y * 0.45f);
-            label.rectTransform.At(new Vector2(0f, 1f), new Vector2(120f, 40f), start - new Vector2(60f, -20f));
+            var start = view.Tile.Root.anchoredPosition + new Vector2(0f, TileSize.y * 0.3f);
+            label.rectTransform.At(Ui.Center, new Vector2(120f, 40f), start);
             _floaters.Add(new Floater { Label = label, Start = label.rectTransform.anchoredPosition });
         }
 

@@ -20,6 +20,8 @@ namespace ToyLine.Game
         public const float BodyHeight = 0.46f;
         public const string StarName = "Star";
         public const string BaseName = "Base";
+        /// <summary>Tools are scaled up from their recipes: at true size they were hard to make out on the table.</summary>
+        public const float ToolScale = 1.3f;
 
         /// <summary>Where each slot's part sits in a toy, relative to the toy's origin (the middle of its base, on the table).</summary>
         public static Vector3 SlotPosition(Slot slot)
@@ -212,6 +214,7 @@ namespace ToyLine.Game
                     break;
             }
             AddStars(root, part.Stars, part.Def.Slot);
+            if (part.Def.Slot == Slot.Tool) t.localScale = Vector3.one * ToolScale;
             return root;
         }
 
@@ -282,6 +285,17 @@ namespace ToyLine.Game
         // ---------------------------------------------------------------- building blocks
 
         private static Vector3 V(float x, float y, float z) { return new Vector3(x, y, z); }
+
+        /// <summary>
+        /// One primitive piece of scenery (the table, the belt, a bench): <paramref name="size"/> is its full size, also
+        /// for a cylinder, whose axis is its local y.
+        /// </summary>
+        public static GameObject Piece(Transform parent, PrimitiveType type, Vector3 position, Vector3 size, Material material, Vector3 euler = default(Vector3))
+        {
+            var shape = type == PrimitiveType.Sphere ? Shape.Sphere : type == PrimitiveType.Cylinder ? Shape.Cylinder
+                : type == PrimitiveType.Capsule ? Shape.Capsule : Shape.Cube;
+            return Add(parent, shape, position, size, material, euler);
+        }
 
         private static GameObject Add(Transform parent, Shape shape, Vector3 position, Vector3 size, Material material, Vector3 euler = default(Vector3))
         {
@@ -358,8 +372,10 @@ namespace ToyLine.Game
                 Set f;
                 if (ByFamily.TryGetValue(family, out f) && f.Main != null) return f;
                 var color = Look.Family(family);
-                float metallic = family == Core.Family.Tin ? 0.7f : 0f;
-                float smoothness = family == Core.Family.Tin ? 0.55f : family == Core.Family.Plush ? 0.12f : 0.28f;
+                // Tin at metallic 0.7 reflected the dark room and looked black: half-metal, a touch lighter.
+                if (family == Core.Family.Tin) color = Color.Lerp(color, Color.white, 0.12f);
+                float metallic = family == Core.Family.Tin ? 0.45f : 0f;
+                float smoothness = family == Core.Family.Tin ? 0.5f : family == Core.Family.Plush ? 0.12f : 0.28f;
                 f = new Set
                 {
                     Main = Mat(color, metallic, smoothness),

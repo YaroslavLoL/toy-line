@@ -7,8 +7,9 @@ using Ping = ToyLine.Core.Net.Ping;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The round, 1920×1080 grey placeholders: the table on top, the belt in the middle, the benches at the bottom, the
-    /// HUD above everything. Build: the mouse grabs, places, merges, scraps and moves toys through
+    /// The round, on a 3D table (M1.5-D3): the board far away, the belt in the middle, the benches along the players'
+    /// edge, the HUD over the top of the screen; the camera is aimed so the table fills the screen under the HUD at any
+    /// aspect. Build: the mouse grabs, places, merges, scraps and moves toys through
     /// <see cref="BuildInput"/>; Space is Ready. Battle: <see cref="BattleReplay"/> plays the result back at ×1 or ×2,
     /// then Continue. The last battle of a run is shown too: the screen holds until Continue, then the router shows the
     /// end screen. Online (M1-T6) the other benches are the teammates', their cursors and pings show, Continue and ×2
@@ -16,23 +17,19 @@ namespace ToyLine.Game
     /// </summary>
     public sealed class RoundScreen : GameScreen
     {
-        public const float TableTop = HudView.Height + 20f;
-        public const float BeltTop = 668f;
-        public const float BeltHeight = 78f;
-        public const float BeltMargin = 60f;
-        public const float BenchBottom = 14f;
-
         private BattleReport _shown;
         private BattleReport _dismissed;
         private double _battleTime;
         private float _soloSpeed = 1f;
 
+        public RoundWorld World { get; private set; }
         public HudView Hud { get; private set; }
         public TableView Table { get; private set; }
         public BeltView Belt { get; private set; }
         public BenchView Bench { get; private set; }
         public CursorsView Cursors { get; private set; }
         public HandView Hand { get; private set; }
+        public HoverView Hover { get; private set; }
         public BuildInput Builder { get; private set; }
         /// <summary>The battle on screen, null in Build.</summary>
         public BattleReplay Replay { get; private set; }
@@ -54,12 +51,15 @@ namespace ToyLine.Game
         protected override void OnBuild(RectTransform root)
         {
             var cfg = Router.Data.Balance;
-            Table = new TableView(root, cfg.Board, cfg.TicksPerSecond, TableTop);
-            Belt = new BeltView(root, BeltTop, BeltHeight, BeltMargin);
-            Bench = new BenchView(root, cfg.Build.Frames, cfg.MaxPlayers, BenchBottom);
+            var camera = Router.Canvas.worldCamera;
+            World = new RoundWorld(Router.transform, cfg.Board, cfg.Build.Frames, cfg.MaxPlayers);
+            Table = new TableView(root, World, camera, cfg.TicksPerSecond);
+            Belt = new BeltView(root, World, camera);
+            Bench = new BenchView(root, World, camera, cfg.Build.Frames, cfg.MaxPlayers);
+            Hover = new HoverView(root, World);
             Hud = new HudView(root, ToggleReady, Next, SetSpeed, () => Router.TogglePause());
             Cursors = new CursorsView(root);
-            Hand = new HandView(root);
+            Hand = new HandView(root, World);
             Builder = new BuildInput(this);
             _soloSpeed = 1f;
         }
@@ -69,6 +69,7 @@ namespace ToyLine.Game
             _shown = null;
             _dismissed = null;
             Replay = null;
+            World.Visible = true;
             Table.ClearBattle();
             Builder.Cancel();
             Hud.SetOnline(Session.Online);
@@ -79,18 +80,35 @@ namespace ToyLine.Game
         public override void OnHide()
         {
             Hand.Hide();
+            Hover.Hide();
             Cursors.Hide();
             Builder.Cancel();
+            World.Visible = false;
         }
 
         public override void Tick(float dt)
         {
             var run = Run;
+            Aim();
             Feedback();
             if (run.Phase == Phase.Build) BuildFrame();
             else BattleFrame(run, dt);
             PrimaryButton = run.Phase == Phase.Build ? Hud.ReadyButton : Hud.ContinueButton;
             Hand.Tick(Time.unscaledDeltaTime);
+        }
+
+        /// <summary>
+        /// Keeps the table framed under the HUD: the HUD is <see cref="HudView.Height"/> reference pixels tall, scaled
+        /// like the canvas (half by width, half by height, from 1920×1080).
+        /// </summary>
+        private void Aim()
+        {
+            var camera = Router.Canvas.worldCamera;
+            if (camera == null) return;
+            float w = camera.pixelWidth, h = camera.pixelHeight;
+            if (w < 1f || h < 1f) return;
+            float scale = Mathf.Sqrt(w / ScreenRouter.ReferenceResolution.x * (h / ScreenRouter.ReferenceResolution.y));
+            World.Aim(camera, HudView.Height * scale / h);
         }
 
         /// <summary>Plays the battle on screen to its end at once (tests).</summary>
@@ -140,12 +158,15 @@ namespace ToyLine.Game
             {
                 var local = ToLocal(pointer);
                 var moving = Builder.Dragging == BuildInput.DragKind.Toy ? run.FindToy(Builder.DraggedToy) : null;
-                Hand.Show(local, hand, moving != null ? moving.Parts : null);
+                Hand.Show(local, Router.Canvas.worldCamera.ScreenPointToRay(pointer), hand, moving != null ? moving.Parts : null);
+                if (Router.MenuOpen) Hover.Hide();
+                else Hover.Show(Builder.TargetAt(pointer), this, run, local, Hand.Color);
                 Session.SendCursor(ToReference(local), hand);
             }
             else
             {
                 Hand.Hide();
+                Hover.Hide();
             }
             if (Session.Online) Cursors.Show(Session.Cursors, run, Session, FromReference, Time.unscaledDeltaTime);
         }
@@ -172,22 +193,23 @@ namespace ToyLine.Game
             var camera = Router.Canvas.worldCamera;
             var target = PingTarget.Cell;
             int id = -1;
-            int part = Run.Phase == Phase.Build ? Belt.PartAt(screen, camera) : 0;
+            bool build = Run.Phase == Phase.Build;
+            int part = build ? Belt.PartAt(screen, camera) : 0;
+            int toy = build ? Builder.ToyUnder(screen) : -1;
             int x, y;
             if (part != 0)
             {
                 target = PingTarget.Part;
                 id = part;
             }
+            else if (toy >= 0)
+            {
+                target = PingTarget.Toy;
+                id = toy;
+            }
             else if (Table.CellAt(screen, camera, out x, out y))
             {
-                var toy = Run.ToyAt(x, y);
-                if (toy != null && Run.Phase == Phase.Build)
-                {
-                    target = PingTarget.Toy;
-                    id = toy.ToyId;
-                }
-                else id = y * Run.Config.Board.Columns + x;
+                id = y * Run.Config.Board.Columns + x;
             }
             Session.SendPing(target, id, ToReference(local));
         }
@@ -225,6 +247,7 @@ namespace ToyLine.Game
         private void BattleFrame(RunSession run, float dt)
         {
             Cursors.Hide();
+            Hover.Hide();
             if (run.LastBattle == null) return;
             if (run.LastBattle != _shown) StartBattle(run);
             Hand.Hide();

@@ -115,7 +115,7 @@ namespace ToyLine.Game
             var parts = new List<string>();
             foreach (var f in Families.All)
             {
-                string name = Strings.Get("family." + f.ToString().ToLowerInvariant());
+                string name = Look.FamilyName(f);
                 int level = levels.Level(f);
                 string text = level > 0
                     ? Strings.Format("hud.synergy_level", name, levels.Count(f), level)

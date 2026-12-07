@@ -54,6 +54,9 @@ namespace ToyLine.Game
             return i < FamilyColors.Length ? FamilyColors[i] : Color.gray;
         }
 
+        /// <summary>"Tin", "Plush", "Wood": the family's name from <c>Strings.csv</c> (rows <c>family.*</c>).</summary>
+        public static string FamilyName(Family family) { return Strings.Get("family." + family.ToString().ToLowerInvariant()); }
+
         public static string Hex(Color c) { return "#" + ColorUtility.ToHtmlStringRGB(c); }
 
         public static string Stars(int stars) { return "<color=" + StarHex + ">" + new string('*', stars) + "</color>"; }
