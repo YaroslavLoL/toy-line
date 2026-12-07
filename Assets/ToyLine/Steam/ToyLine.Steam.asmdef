@@ -1,0 +1,20 @@
+{
+    "name": "ToyLine.Steam",
+    "rootNamespace": "ToyLine.Steam",
+    "references": [
+        "ToyLine.Core",
+        "ToyLine.Game",
+        "com.rlabrecque.steamworks.net"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_STANDALONE"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

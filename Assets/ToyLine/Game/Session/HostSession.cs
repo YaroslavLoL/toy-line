@@ -20,7 +20,8 @@ namespace ToyLine.Game
             Net = new NetHost(transport, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), name);
             Net.Pinged += p => { if (p.Player != LocalPlayer) Pinged(p); };
             _clock = new GameClock(() => Net.Run, Net.Tick, data.Balance.TicksPerSecond);
-            var tcp = transport as TcpTransport;
+            var multi = transport as MultiTransport;
+            var tcp = multi != null ? multi.Find<TcpTransport>() : transport as TcpTransport;
             if (tcp != null) _inviteAddress = TcpTransport.LanAddress() + ":" + tcp.LocalPort;
         }
 

@@ -18,6 +18,8 @@ namespace ToyLine.Core.Tests
 
         /// <summary>The simulated network (null when the rig runs on real TCP sockets).</summary>
         public readonly LoopbackNetwork Network;
+        /// <summary>A second network the host also listens on (<see cref="TwoNetworks"/>), or null.</summary>
+        public readonly LoopbackNetwork SecondNetwork;
         public readonly ITransport HostEnd;
         public readonly string HostAddress;
         public readonly NetHost Host;
@@ -39,22 +41,37 @@ namespace ToyLine.Core.Tests
         }
 
         public NetRig(LinkConditions link, ulong seed = 1, BalanceConfig cfg = null)
-            : this(new LoopbackNetwork(link, seed), seed, cfg)
+            : this(new LoopbackNetwork(link, seed), null, seed, cfg)
         {
+        }
+
+        /// <summary>
+        /// A host listening on two networks at once behind a <see cref="MultiTransport"/> (in the game: Steam and the
+        /// LAN); clients join them in turn.
+        /// </summary>
+        public static NetRig TwoNetworks(LinkConditions first, LinkConditions second, ulong seed = 1, BalanceConfig cfg = null)
+        {
+            return new NetRig(new LoopbackNetwork(first, seed), new LoopbackNetwork(second, seed + 1), seed, cfg);
         }
 
         /// <summary>A rig on real sockets: the host listens on a free port of 127.0.0.1. Close it with <see cref="Shutdown"/>.</summary>
         public static NetRig Tcp(ulong seed = 1, BalanceConfig cfg = null)
         {
-            return new NetRig(null, seed, cfg);
+            return new NetRig(null, null, seed, cfg);
         }
 
-        private NetRig(LoopbackNetwork network, ulong seed, BalanceConfig cfg)
+        private NetRig(LoopbackNetwork network, LoopbackNetwork second, ulong seed, BalanceConfig cfg)
         {
             Config = cfg ?? TestData.Config;
             Catalog = TestData.Catalog;
             Network = network;
-            if (network != null)
+            SecondNetwork = second;
+            if (second != null)
+            {
+                HostEnd = new MultiTransport(network.CreateEnd("host"), second.CreateEnd("host"));
+                HostAddress = "host";
+            }
+            else if (network != null)
             {
                 HostEnd = network.CreateEnd("host");
                 HostAddress = "host";
@@ -78,7 +95,8 @@ namespace ToyLine.Core.Tests
 
         public NetClient Join(string name, ulong dataHash = DataHash, ulong probe = Probe)
         {
-            ITransport end = Network != null ? (ITransport)Network.CreateEnd(name) : new TcpTransport();
+            var network = SecondNetwork != null && Clients.Count % 2 == 1 ? SecondNetwork : Network;
+            ITransport end = network != null ? (ITransport)network.CreateEnd(name) : new TcpTransport();
             var client = new NetClient(end, Config, Catalog, dataHash, probe, name);
             client.Connect(HostAddress);
             Clients.Add(client);

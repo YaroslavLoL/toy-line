@@ -21,9 +21,13 @@ namespace ToyLine.Game
 
         private readonly Dictionary<Phase, GameScreen> _screens = new Dictionary<Phase, GameScreen>();
         private float _gameSpeed = 1f;
+        private float _presenceIn;
+        private string _presence;
 
         public GameData Data { get; private set; }
         public GameSession Session { get; private set; }
+        /// <summary>Steam, or nothing (<see cref="NullPlatformServices"/>): hosting through it, invites, rich presence.</summary>
+        public IPlatformServices Platform { get; private set; }
         public RunSession Run { get { return Session != null ? Session.Run : null; } }
         /// <summary>Where screens send the player's actions: the session.</summary>
         public ICommandSink Sink { get { return Session; } }
@@ -61,6 +65,7 @@ namespace ToyLine.Game
         public void Init(GameData data)
         {
             Data = data;
+            Platform = PlatformServices.Create();
             Input = new GameInput();
             Canvas = BuildCanvas();
             EnsureEventSystem();
@@ -82,6 +87,14 @@ namespace ToyLine.Game
             Sync();
         }
 
+        /// <summary>Replaces the platform (tests use a fake one); the old one is shut down.</summary>
+        public void SetPlatform(IPlatformServices platform)
+        {
+            if (Platform != null && Platform != platform) Platform.Shutdown();
+            Platform = platform ?? new NullPlatformServices();
+            _presence = null;
+        }
+
         /// <summary>A solo run (M0): one player, the local host applies the commands at once.</summary>
         public void NewRun(ulong seed) { Begin(new SoloSession(Data, seed)); }
 
@@ -100,6 +113,7 @@ namespace ToyLine.Game
         {
             Menu.ShowError(null);
             if (Session != null) Session.Leave();
+            Platform.LeaveGame();
             Session = null;
             MenuOpen = false;
             SetPaused(false);
@@ -141,6 +155,7 @@ namespace ToyLine.Game
                 Menu.ShowError(Session.JoinError);
                 Session.Leave();
                 Session = null;
+                Platform.LeaveGame();
             }
             GameScreen wanted;
             if (Session == null || Session.State == SessionState.Connecting) wanted = Menu;
@@ -171,16 +186,65 @@ namespace ToyLine.Game
 
         private void Update()
         {
+            Platform.Update();
+            var join = Platform.TakeJoin();
+            if (join != null) JoinThroughPlatform(join);
             if (Input.Pause.WasPressedThisFrame() && Run != null && Session.State == SessionState.Run) TogglePause();
             if (Session != null && !IsPaused) Session.Update(Time.deltaTime);
             Sync();
             if (!IsPaused) Active.Tick(Time.deltaTime);
+            UpdatePresence();
+        }
+
+        /// <summary>
+        /// The player accepted an invite or chose "Join game": whatever was on (a solo run, another game) is left, and
+        /// the menu shows "Connecting…" until the host answers. The platform has already moved to the new lobby.
+        /// </summary>
+        private void JoinThroughPlatform(PlatformJoin join)
+        {
+            if (join.Error != PlatformJoinError.None || join.Transport == null)
+            {
+                ToMenu();
+                Menu.ShowError(JoinErrors.Describe(join.Error));
+                return;
+            }
+            Menu.ShowError(null);
+            Begin(new ClientSession(Data, join.Transport, Platform.PlayerName ?? "", join.Address));
+        }
+
+        /// <summary>Rich presence, about once a second: what friends see in their friends list.</summary>
+        private void UpdatePresence()
+        {
+            _presenceIn -= Time.unscaledDeltaTime;
+            if (_presenceIn > 0f) return;
+            _presenceIn = 1f;
+            string presence = Presence();
+            if (presence == _presence) return;
+            _presence = presence;
+            Platform.SetRichPresence(presence);
+        }
+
+        /// <summary>"Round 5/12 · 3 players", "In the lobby · 2 players", "Solo · Round 3/12"; null in the menu.</summary>
+        public string Presence()
+        {
+            if (Session == null) return null;
+            int players = 0;
+            foreach (var p in Session.Players) if (p.Connected) players++;
+            switch (Session.State)
+            {
+                case SessionState.Lobby: return Strings.Format("presence.lobby", players, Data.Balance.MaxPlayers);
+                case SessionState.Run:
+                    if (!Session.Online) return Strings.Format("presence.solo", Run.Round, Run.Config.Rounds);
+                    return Strings.Format("presence.round", Run.Round, Run.Config.Rounds, players);
+                default: return null;
+            }
         }
 
         private void OnDestroy()
         {
             if (Input != null) Input.Dispose();
             if (Session != null) Session.Leave();
+            if (Platform != null) Platform.Shutdown();
             Time.timeScale = 1f;
         }
 

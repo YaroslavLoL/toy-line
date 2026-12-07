@@ -17,6 +17,9 @@ menu.error_started,Could not join: the host is already in a run. Try again when 
 menu.error_full,Could not join: the lobby is full.
 menu.error_unreachable,"Could not reach {0}. Check the address, that the host is in the lobby, and that their firewall lets the game in."
 menu.error_other,Could not join: {0}
+menu.error_lobby_gone,Could not join: that Steam lobby is gone or is not a Toy Line game.
+menu.steam_on,Steam: {0}
+menu.steam_off,Steam is not running: Host and Join work on your network only.
 menu.quit,Quit
 menu.build,Grey build M1
 pause.title,PAUSED
@@ -79,3 +82,12 @@ lobby.start,Start
 lobby.leave,Leave
 lobby.waiting,Waiting for everyone to be ready
 lobby.connecting,Connecting…
+lobby.invite,Invite friends
+lobby.friends,Online friends
+lobby.no_friends,No friends online right now.
+lobby.invite_one,Invite
+lobby.invited,Invited
+lobby.friend_in_game,{0} · in game
+presence.solo,Solo · Round {0}/{1}
+presence.lobby,In the lobby · {0}/{1} players
+presence.round,Round {0}/{1} · {2} players

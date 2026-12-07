@@ -14,5 +14,15 @@ namespace ToyLine.Game
             if (reason.StartsWith(Refusals.Full, System.StringComparison.Ordinal)) return Strings.Get("menu.error_full");
             return Strings.Format("menu.error_other", reason);
         }
+
+        public static string Describe(PlatformJoinError error)
+        {
+            switch (error)
+            {
+                case PlatformJoinError.Version: return Strings.Get("menu.error_version");
+                case PlatformJoinError.Full: return Strings.Get("menu.error_full");
+                default: return Strings.Get("menu.error_lobby_gone");
+            }
+        }
     }
 }
