@@ -100,6 +100,8 @@ namespace ToyLine.Core
         public int TeamHpPerMille;
         public int EnemyHpPerMille;
         public ulong Checksum;
+        /// <summary>The team's synergy level per family (index = (int)Family).</summary>
+        public int[] Synergy;
     }
 
     /// <summary>Where a run stands: replays stop here.</summary>
@@ -313,7 +315,7 @@ namespace ToyLine.Core
             {
                 toy = FindToy(c.ToyId);
                 if (toy == null) return CommandResult.Reject("no such toy");
-                current = Get(toy.Parts, slot);
+                current = toy.Parts.Get(slot);
             }
 
             PartStack result;
@@ -352,11 +354,6 @@ namespace ToyLine.Core
             toy.X = c.X;
             toy.Y = c.Y;
             return CommandResult.Ok;
-        }
-
-        private static PartStack Get(ToyBlueprint toy, Slot slot)
-        {
-            return slot == Slot.Head ? toy.Head : slot == Slot.Body ? toy.Body : toy.Tool;
         }
 
         private static void Set(ToyBlueprint toy, Slot slot, PartStack part)
@@ -485,6 +482,7 @@ namespace ToyLine.Core
                 TeamHpPerMille = result.TeamHpPerMille,
                 EnemyHpPerMille = result.EnemyHpPerMille,
                 Checksum = result.Checksum,
+                Synergy = Families.All.Select(f => synergy.Level(f)).ToArray(),
             });
 
             if (Lives <= 0) Phase = Phase.Lost;

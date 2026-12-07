@@ -38,3 +38,36 @@ Undocumented choices made while building, newest last: date — what — why.
   - `MoveToy` to the toy's own cell is rejected ("same cell").
   - `Replay(seed, players, cfg, catalog, log, until)` applies the commands logged for a tick before that tick's `Tick()`, calls `ContinueAfterBattle()` itself, and throws if a logged command is rejected or left over.
 - 2026-12-07 — `RunSession.PutOnBelt` is `internal` and exists only for tests (`InternalsVisibleTo("ToyLine.Core.Tests")`, the name of both the Unity and the .NET test assembly). Tests get the parts they need through a real `Grab`.
+- 2026-12-07 — **M0-T5. Bots.** `IBuildPolicy.Next(run, player, ref rng)` returns one command or null. `BotRunner` gives each bot its own stream (`Derive(policySeed, player)`), waits `U(12, 24)` ticks (inclusive) before a bot's first action of a round and after every action, and bots due in the same tick act in player order. Bots only use their own frames and toys.
+- 2026-12-07 — Bot rules the task left open, or changed after the first runs:
+  - GreedyBot and SynergyBot scrap their weakest toy when a full frame waits at the toy limit and is worth more (stars; SynergyBot adds 5 for a toy of its family). Without this both frames stay full and the bot stops building for the rest of the run.
+  - SynergyBot, change from the task: below the toy limit it also takes any part that fits ("a toy now beats no toy"; it is scrapped for a family toy later), and another family's part may go into any frame that still leaves two slots for its family, not only as the last part. With the strict rule it built 1.1 toys in round 1 and lost round 1 in 61% of solo runs (87% with 4 players).
+  - SynergyBot order: merge onto its toy → open slot for its family → another family's part that keeps the toy in the family → any open slot (below the limit) → merge onto a frame; then more stars, then nearer the end of the belt. Merging onto unfinished frames first slowed toys down.
+- 2026-12-07 — **Sim report.** Battles count only when the team has at least one toy; battle length and timeouts are over all bots. "Losing gets likelier" = mean loss chance of rounds 1–4 < 5–8 < 9–12 for SynergyBot (all team sizes); "bosses are the hardest" = round 6 above rounds 5 and 7, round 12 the highest. The per-family target pools all team sizes; a solo-only row is added because M0 is checked solo. The determinism check (1000 SynergyBot runs, each twice and through `Replay`) runs in `sim`; `dotnet test` runs 100 (5 s in Debug). The full `sim` takes 52 s on 4 cores (target < 5 min).
+- 2026-12-07 — **Tuning, was → now, why.** First run with the brief's numbers: RandomBot won 57% solo, Tin SynergyBot 97% (Plush 17%), more players made runs easier, bosses lost 0–5%.
+  - Part numbers (`parts.json`):
+    - HP: Tin Can 40 → 110, Plush Belly 60 → 180, Wood Block 30 → 100, Bear +10 → +35.
+    - Damage: Saw 4 → 6, Hammer 12 → 20, Cork 5 → 11, Slingshot 6 → 11, Drum 2 → 5, Owl +1 → +3; Wrench heal 6 → 10.
+    - Armor: Tin Can 2 → 1, Knight +2 → +1.
+    - Why: damage is `max(1, dmg − armor)`. With hits of 2–12 and Tin armor of 4–11, Tin toys took 1 damage from almost everything, and a 6-toy Tin team beat every other family in 100% of duels. HP and damage went up about 2.5× while armor stayed small, so armor still matters and nothing is immune. Wood battles also lasted only 5 s.
+  - Synergies (`balance.json`): Tin armor [2, 4, 7] → [1, 2, 4]; Plush regen [1, 2, 4] → [2, 3, 5]; Wood interval [15, 30, 45]% → [10, 15, 20]%.
+    - Why: family balance. Wood at −45% won 95–100% of 6 v 6 duels.
+    - Solo SynergyBot by family is now Tin 41%, Plush 33%, Wood 34%.
+  - Army budget base 6 → 8 (per round stays 4). Solo round 1 is now 2 toys + 2 stars, and losing gets likelier round by round.
+  - `playerScalePercent` [100, 180, 260, 340] → [100, 210, 320, 430]. Bots fill the toy limit × players and get synergies more easily in bigger teams, so 2–4 SynergyBots won 50–70% against a 47% solo. They are now within 8 pp of solo.
+  - New `bossScalePercent` [100, 125, 150, 175] scales boss HP and damage by team size. Before, boss HP scaled with `playerScalePercent` and damage did not, so in a 4-player game the boss was a punching bag (round 6 lost 0–1%, and its timeouts counted).
+  - Jack-in-the-Box HP 400 → 1700, damage 10 → 30; Tin General HP 900 → 2200, damage 8 → 20. With the new HP and damage, the old bosses died in seconds. Now a boss round is a spike: solo SynergyBot loses round 6 in 35% of runs, round 12 in 57%, and no other round above 28%.
+  - Unchanged: belt intervals and star odds, toy limits, build time, synergy thresholds.
+- 2026-12-07 — **❌ RandomBot: wins < 2% and median losing round 4–6** (now 20% and round 12). Not fixable with numbers. Rule changes for the person to decide:
+  - Why it fails:
+    - With 12 parts, merging is easy. By round 4 every bot has ★3 on nearly every part: RandomBot solo has 33.8 stars of a possible 36 (`stars_r4` in `balance.csv`). Late rounds don't move this: RandomBot round 12 has 53.9 of 54.
+    - From then on, the belt no longer decides anything; only which parts a toy is made of does. That difference shows mainly at the bosses: RandomBot loses round 6 in 43% of runs vs 35% for SynergyBot, and round 12 in 71% vs 57%.
+    - An army strong enough to beat RandomBot by round 5 also beats SynergyBot: with budget base 10 and +6 per round, SynergyBot won 7% and RandomBot 5%.
+  - Proposals:
+    1. A part sink, so the belt matters all run. Merge only equal stars (★1 + ★1 = ★2, ★2 + ★2 = ★3: 4 parts for ★3 instead of 3), or more parts per family (M2's 30 parts make a match rarer).
+    2. Also an M0 fun-check question: after round 4, is Build still interesting when all toys are ★3?
+  - Related: losing round 12 ends the run even with springs left (T4 decision), so every bot's median losing round is 12. If a lost final round cost a spring and replayed the boss instead, runs would be longer and more forgiving.
+- 2026-12-07 — **❌ SynergyBot by family, all team sizes pooled** (Tin −11 pp; solo is within ±6). Tin is fine solo (41%) but weak in teams (17–24%).
+  - Likely cause: big battles favour range (Slingshot 4, Cork 3) and many overlapping Drum auras, while every Tin toy is a slow melee unit.
+  - Second cause: with 2–4 players, every family reaches synergy level 3 without coordinating (thresholds 2/4/6 count toys of the whole team). Wood's level 3 then outweighs Tin's.
+  - Proposal for M1, when co-op is checked: thresholds that grow with the team (e.g. 2/4/6 per player). Then a team must agree on a family to get a bonus, which is what the brief wants ("для бонусу треба домовлятися"). Then retune per family.

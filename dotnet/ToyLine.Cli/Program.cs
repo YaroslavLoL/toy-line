@@ -13,6 +13,9 @@ namespace ToyLine.Cli
         private const string Usage =
 @"Toy Line CLI (core " + CoreInfo.Version + @")
 
+  sim     --runs 2000 --players 1,2,3,4 --seed 1 --out Reports/
+                                                  bot runs, brief §5 targets -> balance.md, balance.csv (use -c Release);
+                                                  --bots random,greedy,synergy picks bots, --quiet prints only the summary
   bench   --fights 200 --per-side 24 --seed 1     battle speed: median and p95 ms per full battle (use -c Release)
   help    this text
 
@@ -26,6 +29,10 @@ Paths are relative to the repository root (found by walking up to Assets/ToyLine
             var opts = ParseOptions(args.Skip(1).ToArray());
             switch (command)
             {
+                case "sim":
+                    return Sim.Run(LoadCatalog(), LoadConfig(), Int(opts, "runs", 2000), Ints(opts, "players", "1,2,3,4"),
+                        (ulong)Int(opts, "seed", 1), Path.Combine(RepoRoot(), Str(opts, "out", "Reports")),
+                        Str(opts, "bots", string.Join(",", Sim.AllBots)).Split(','), opts.ContainsKey("quiet"));
                 case "bench":
                     return Bench(LoadCatalog(), LoadConfig(), Int(opts, "fights", 200), Int(opts, "per-side", 24), (ulong)Int(opts, "seed", 1));
                 case "help":
@@ -105,6 +112,9 @@ Paths are relative to the repository root (found by walking up to Assets/ToyLine
             throw new DirectoryNotFoundException("Assets/ToyLine/Data not found above " + Directory.GetCurrentDirectory());
         }
 
+        /// <summary>The folder that holds Assets/ (two levels above Assets/ToyLine/Data).</summary>
+        private static string RepoRoot() { return Directory.GetParent(DataDir()).Parent.Parent.FullName; }
+
         private static PartCatalog LoadCatalog() { return PartCatalog.FromJson(File.ReadAllText(Path.Combine(DataDir(), "parts.json"))); }
 
         private static BalanceConfig LoadConfig() { return BalanceConfig.FromJson(File.ReadAllText(Path.Combine(DataDir(), "balance.json"))); }
@@ -120,6 +130,17 @@ Paths are relative to the repository root (found by walking up to Assets/ToyLine
                 opts[key] = value;
             }
             return opts;
+        }
+
+        private static string Str(Dictionary<string, string> opts, string key, string fallback)
+        {
+            string value;
+            return opts.TryGetValue(key, out value) ? value : fallback;
+        }
+
+        private static int[] Ints(Dictionary<string, string> opts, string key, string fallback)
+        {
+            return Str(opts, key, fallback).Split(',').Select(x => int.Parse(x.Trim(), CultureInfo.InvariantCulture)).ToArray();
         }
 
         private static int Int(Dictionary<string, string> opts, string key, int fallback)

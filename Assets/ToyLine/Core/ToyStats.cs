@@ -53,6 +53,11 @@ namespace ToyLine.Core
         /// <summary>Sum of the three parts' stars: what a toy costs an army budget.</summary>
         public int StarCost { get { return Head.Stars + Body.Stars + Tool.Stars; } }
 
+        public PartStack Get(Slot slot)
+        {
+            return slot == Slot.Head ? Head : slot == Slot.Body ? Body : Tool;
+        }
+
         public override string ToString() { return Head + "+" + Body + "+" + Tool; }
     }
 

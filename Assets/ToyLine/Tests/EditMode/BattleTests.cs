@@ -9,6 +9,17 @@ namespace ToyLine.Core.Tests
 {
     public class BattleTests
     {
+        // Rule tests run on the frozen fixture data (TestData.RulesCatalog / RulesConfig): tuning the shipped
+        // parts.json and balance.json must not change what they check.
+        private static BalanceConfig Config { get { return TestData.RulesConfig; } }
+
+        private static BalanceConfig NewConfig() { return TestData.NewRulesConfig(); }
+
+        private static ToyBlueprint Toy(string head, string body, string tool, int headStars = 1, int bodyStars = 1, int toolStars = 1)
+        {
+            return TestData.RulesToy(head, body, tool, headStars, bodyStars, toolStars);
+        }
+
         private static BattleUnit U(ToyBlueprint toy, int x, int y, int id = 0, SynergyLevels synergy = null, BalanceConfig cfg = null)
         {
             return BattleUnit.FromToy(toy, synergy ?? SynergyLevels.None, cfg ?? Config, x, y, id);

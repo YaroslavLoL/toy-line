@@ -46,12 +46,13 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void RoundOneSoloIsTwoBareToys()
+        public void RoundOneSoloIsAFewToysWithTheRestAsStars()
         {
             var army = Gen(1, 1, 3);
-            Assert.AreEqual(6, army.Budget);
-            Assert.AreEqual(2, army.Toys.Count);
-            Assert.IsTrue(army.Toys.All(t => t.StarCost == 3));
+            int budget = Config.ArmyBudget(1, 1);
+            Assert.AreEqual(budget, army.Budget);
+            Assert.AreEqual(System.Math.Min(budget / 3, Config.ToyLimitAt(1)), army.Toys.Count, "★1 toys first, while 3 stars are left");
+            Assert.AreEqual(budget, army.Toys.Sum(t => t.StarCost));
             Assert.IsNull(army.Boss);
         }
 
@@ -106,11 +107,14 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(ArmyGenerator.BossSourceId, bossUnit.SourceId);
             Assert.AreEqual(Config.Board.TeamColumns, bossUnit.X);
             Assert.AreEqual(3, bossUnit.Y);
-            Assert.AreEqual(720, bossUnit.Stats.MaxHp, "400 × 1.8");
+            var boss = Config.BossFor(6);
+            Assert.AreEqual((boss.Hp * Config.BossScalePercent(2) + 50) / 100, bossUnit.Stats.MaxHp, "boss HP × the 2-player boss scale");
+            Assert.AreEqual((boss.Damage * Config.BossScalePercent(2) + 50) / 100, bossUnit.Stats.Damage, "boss damage × the 2-player boss scale");
 
             var general = Gen(12, 1, 5);
             Assert.AreEqual("tin_general", general.Boss.Id);
-            Assert.AreEqual(30, general.Budget, "50 × 0.6");
+            Assert.AreEqual((Config.ArmyBudget(12, 1) * Config.BossFor(12).EscortBudgetPercent + 50) / 100, general.Budget);
+            Assert.AreEqual(Config.BossFor(12).Hp, general.Units[0].Stats.MaxHp, "solo boss is unscaled");
         }
 
         [Test]

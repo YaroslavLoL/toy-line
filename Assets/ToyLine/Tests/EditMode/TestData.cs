@@ -10,8 +10,11 @@ namespace ToyLine.Core.Tests
     public static class TestData
     {
         private static string _dataDir;
+        private static string _fixturesDir;
         private static PartCatalog _catalog;
         private static BalanceConfig _config;
+        private static PartCatalog _rulesCatalog;
+        private static BalanceConfig _rulesConfig;
 
         public static string DataDir
         {
@@ -26,6 +29,23 @@ namespace ToyLine.Core.Tests
                     dir = dir.Parent;
                 }
                 throw new DirectoryNotFoundException("Assets/ToyLine/Data not found above " + Directory.GetCurrentDirectory());
+            }
+        }
+
+        /// <summary>Assets/ToyLine/Tests/EditMode/Fixtures: frozen data for rule tests.</summary>
+        public static string FixturesDir
+        {
+            get
+            {
+                if (_fixturesDir != null) return _fixturesDir;
+                var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+                while (dir != null)
+                {
+                    var candidate = Path.Combine(dir.FullName, "Assets", "ToyLine", "Tests", "EditMode", "Fixtures");
+                    if (Directory.Exists(candidate)) return _fixturesDir = candidate;
+                    dir = dir.Parent;
+                }
+                throw new DirectoryNotFoundException("Assets/ToyLine/Tests/EditMode/Fixtures not found above " + Directory.GetCurrentDirectory());
             }
         }
 
@@ -50,6 +70,33 @@ namespace ToyLine.Core.Tests
         public static BalanceConfig Config
         {
             get { return _config ?? (_config = NewConfig()); }
+        }
+
+        /// <summary>
+        /// Frozen copy of the brief's original parts (Fixtures/rules-parts.json). Rule tests (stats, battle) use it,
+        /// so tuning the shipped data never changes what they check.
+        /// </summary>
+        public static PartCatalog RulesCatalog
+        {
+            get { return _rulesCatalog ?? (_rulesCatalog = PartCatalog.FromJson(File.ReadAllText(Path.Combine(FixturesDir, "rules-parts.json")))); }
+        }
+
+        /// <summary>A fresh copy of the frozen balance (Fixtures/rules-balance.json), so a test may change it.</summary>
+        public static BalanceConfig NewRulesConfig()
+        {
+            return BalanceConfig.FromJson(File.ReadAllText(Path.Combine(FixturesDir, "rules-balance.json")));
+        }
+
+        /// <summary>The frozen balance (shared; tests must not modify it).</summary>
+        public static BalanceConfig RulesConfig
+        {
+            get { return _rulesConfig ?? (_rulesConfig = NewRulesConfig()); }
+        }
+
+        public static ToyBlueprint RulesToy(string head, string body, string tool, int headStars = 1, int bodyStars = 1, int toolStars = 1)
+        {
+            return new ToyBlueprint(new PartStack(RulesCatalog.Get(head), headStars), new PartStack(RulesCatalog.Get(body), bodyStars),
+                new PartStack(RulesCatalog.Get(tool), toolStars));
         }
 
         public static PartStack P(string id, int stars = 1)

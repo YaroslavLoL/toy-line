@@ -73,6 +73,8 @@ namespace ToyLine.Core
         public int BudgetPerRound;
         /// <summary>playerScale in percent for 1, 2, 3, 4 players.</summary>
         public int[] PlayerScalePercent;
+        /// <summary>Boss HP and damage by player count, %: one boss has to threaten a bigger team, not only last longer.</summary>
+        public int[] BossScalePercent;
         public int SecondFamilyChancePercent;
         /// <summary>Chance per part to come from the primary family / the secondary family; the rest is any family.</summary>
         public int PrimaryPercent;
@@ -146,6 +148,7 @@ namespace ToyLine.Core
         public int[] StarWeightsAt(int round) { return At(Belt.StarWeights, round); }
         public int SpawnIntervalTicks(int players) { return Belt.SpawnIntervalTicks[players - 1]; }
         public int PlayerScalePercent(int players) { return Army.PlayerScalePercent[players - 1]; }
+        public int BossScalePercent(int players) { return Army.BossScalePercent[players - 1]; }
 
         /// <summary>Round's army budget in stars, playerScale applied, rounded half up.</summary>
         public int ArmyBudget(int round, int players)
@@ -191,6 +194,7 @@ namespace ToyLine.Core
                 if (Synergy.WoodIntervalPercent == null || Synergy.WoodIntervalPercent.Length != levels) e.Add("synergy.woodIntervalPercent needs one value per level");
             }
             if (Army == null || Army.PlayerScalePercent == null || Army.PlayerScalePercent.Length < MaxPlayers) e.Add("army.playerScalePercent needs one entry per player count");
+            if (Army == null || Army.BossScalePercent == null || Army.BossScalePercent.Length < MaxPlayers) e.Add("army.bossScalePercent needs one entry per player count");
             if (Bosses != null)
             {
                 foreach (var b in Bosses)

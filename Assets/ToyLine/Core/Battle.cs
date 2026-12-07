@@ -26,9 +26,9 @@ namespace ToyLine.Core
         {
             var stats = new UnitStats
             {
-                MaxHp = (boss.Hp * cfg.PlayerScalePercent(players) + 50) / 100,
+                MaxHp = (boss.Hp * cfg.BossScalePercent(players) + 50) / 100,
                 Armor = boss.Armor,
-                Damage = boss.Damage,
+                Damage = (boss.Damage * cfg.BossScalePercent(players) + 50) / 100,
                 Range = boss.Range,
                 Interval = Math.Max(cfg.Battle.MinInterval, boss.Interval),
                 MoveTicks = boss.MoveTicks,
