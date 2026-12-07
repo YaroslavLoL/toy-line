@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using ToyLine.Core;
 using ToyLine.Core.Net;
@@ -101,20 +102,35 @@ namespace ToyLine.Game.Tests
 
         // ---------------------------------------------------------------- the game hosts
 
+        // M1-T9: the game hosting 2, 3 and 4 players, each a whole run with bots.
+
         [UnityTest]
-        public IEnumerator HostWithThreeBotClients_PlaysARunToTheEnd()
+        public IEnumerator HostWithOneBotClient_PlaysARunToTheEnd() { return HostPlaysARunToTheEnd(2); }
+
+        [UnityTest]
+        public IEnumerator HostWithTwoBotClients_PlaysARunToTheEnd() { return HostPlaysARunToTheEnd(3); }
+
+        [UnityTest]
+        public IEnumerator HostWithThreeBotClients_PlaysARunToTheEnd() { return HostPlaysARunToTheEnd(4); }
+
+        private IEnumerator HostPlaysARunToTheEnd(int players)
         {
+            int others = players - 1;
+            // The player log: the run's start and its summary, for friends to send after a playtest.
+            LogAssert.Expect(LogType.Log, new Regex(@"^\[ToyLine\] hosting on Loopback"));
+            LogAssert.Expect(LogType.Log, new Regex(@"^\[ToyLine\] run started: seed \d+, " + players + " players$"));
+            LogAssert.Expect(LogType.Log, new Regex(@"^\[ToyLine\] run over at round \d+ \((Won|Lost)\), " + players + @" players, desyncs 0, sent [\d.]+ KB, received [\d.]+ KB$"));
             var session = new HostSession(Data, _net.CreateEnd("host"), "Host");
             _router.Begin(session);
             // One at a time, so "Bot n" is player n (with jitter, Hellos sent together arrive in any order).
             var clients = new List<NetClient>();
-            for (int i = 1; i <= 3; i++)
+            for (int i = 1; i <= others; i++)
             {
                 var c = HeadlessClient("Bot " + i);
                 clients.Add(c);
                 yield return Until(() => c.State == ClientState.Lobby, 5f, "Bot " + i + " in");
             }
-            yield return Until(() => clients.All(c => c.State == ClientState.Lobby) && session.Players.Count == 4, 5f, "lobby of 4");
+            yield return Until(() => clients.All(c => c.State == ClientState.Lobby) && session.Players.Count == players, 5f, "lobby of " + players);
             Assert.AreSame(_router.Lobby, _router.Active);
             Assert.IsFalse(_router.Lobby.StartButton.interactable);
             foreach (var c in clients) c.SetLobbyReady(true);
@@ -126,7 +142,7 @@ namespace ToyLine.Game.Tests
             _pump.Each += (dt, now) =>
             {
                 cursorFrame++;
-                foreach (var c in clients) c.SendCursor(300 + 200 * c.Player, 500 + (cursorFrame % 50), c.Player == 2 ? "saw" : null, 2);
+                foreach (var c in clients) c.SendCursor(300 + 200 * c.Player, 500 + (cursorFrame % 50), c.Player == others ? "saw" : null, 2);
             };
             var hostBot = new BotDriver(BotRunner.Team("greedy", 4, 31)[0], 0, 31);
             session.Net.BeforeTick += () =>
@@ -138,16 +154,16 @@ namespace ToyLine.Game.Tests
             _router.Lobby.StartButton.onClick.Invoke();
             yield return Until(() => _router.Active == Round && clients.All(c => c.State == ClientState.Running), 5f, "round 1 everywhere");
             _router.GameSpeed = 10f;
-            yield return Until(() => Round.Cursors.Visible == 3, 5f, "three cursors");
+            yield return Until(() => Round.Cursors.Visible == others, 5f, others + " cursors");
 
             // Teammates' benches: names in their seats, and their cursors with what they hold.
             Assert.AreEqual("Your bench", Round.Bench.SeatTitle(0));
-            for (int seat = 1; seat <= 3; seat++)
+            for (int seat = 1; seat <= others; seat++)
             {
                 Assert.AreEqual(seat, Round.Bench.SeatPlayer(seat));
                 Assert.AreEqual("Bot " + seat, Round.Bench.SeatTitle(seat));
             }
-            StringAssert.Contains("Saw", Round.Cursors.HeldText(2));
+            StringAssert.Contains("Saw", Round.Cursors.HeldText(others));
 
             _router.GameSpeed = 50f;
             float deadline = Time.realtimeSinceStartup + 240f;
@@ -172,7 +188,8 @@ namespace ToyLine.Game.Tests
                 Assert.AreEqual(0, c.Desyncs, string.Join("\n", c.Log));
             }
             Assert.AreEqual(0, session.Net.Desyncs);
-            Assert.That(r.Log.Select(l => l.Command.Player).Distinct().Count(), Is.EqualTo(4), "everyone played");
+            Assert.AreEqual(players, r.PlayerCount);
+            Assert.That(r.Log.Select(l => l.Command.Player).Distinct().Count(), Is.EqualTo(players), "everyone played");
             Assert.IsTrue(_router.End.BackToLobbyButton.IsVisible());
 
             _router.End.BackToLobbyButton.onClick.Invoke();

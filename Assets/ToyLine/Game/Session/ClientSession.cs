@@ -32,10 +32,13 @@ namespace ToyLine.Game
             _prediction.Snatched += c => Feedback(HandFeedback.Snatched);
             _pacer = new StepPacer(data.Balance.TicksPerSecond);
             Address = address;
+            NetLog.Write("joining " + address + " (protocol " + Protocol.Version + ", data "
+                + GameVersion.DataHash(data).ToString("x16") + ", probe " + GameVersion.Probe(data).ToString("x16") + ")");
             Net.Connect(address);
         }
 
         private bool _joined;
+        private readonly NetLog _log = new NetLog();
 
         /// <summary>The address typed to join (for "Connecting to …" and errors).</summary>
         public string Address { get; private set; }
@@ -98,6 +101,13 @@ namespace ToyLine.Game
         {
             Net.Update(NowMs);
             if (Net.State == ClientState.Lobby || Net.State == ClientState.Running) _joined = true;
+            _log.Forward(Net.Log);
+            if (_log.Ended(Run))
+            {
+                var t = Net.Traffic;
+                NetLog.Write("run over at round " + Run.Round + " (" + Run.Phase + "), " + Run.PlayerCount + " players, desyncs "
+                    + Net.Desyncs + ", resyncs " + Net.Resyncs + ", sent " + NetLog.Kb(t.BytesSent) + ", received " + NetLog.Kb(t.BytesReceived));
+            }
             if (Net.State != ClientState.Running || Run == null) return;
             if (Run.Phase != Phase.Build)
             {

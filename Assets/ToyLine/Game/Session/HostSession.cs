@@ -23,6 +23,23 @@ namespace ToyLine.Game
             var multi = transport as MultiTransport;
             var tcp = multi != null ? multi.Find<TcpTransport>() : transport as TcpTransport;
             if (tcp != null) _inviteAddress = TcpTransport.LanAddress() + ":" + tcp.LocalPort;
+            NetLog.Write("hosting on " + Networks(transport) + " (protocol " + Protocol.Version + ", data "
+                + GameVersion.DataHash(data).ToString("x16") + ", probe " + GameVersion.Probe(data).ToString("x16") + ")");
+        }
+
+        private readonly NetLog _log = new NetLog();
+
+        private static string Networks(ITransport transport)
+        {
+            var multi = transport as MultiTransport;
+            var parts = multi != null ? multi.Parts : new[] { transport };
+            var names = new List<string>();
+            foreach (var p in parts)
+            {
+                var tcp = p as TcpTransport;
+                names.Add(tcp != null ? "TCP port " + tcp.LocalPort : p.GetType().Name.Replace("Transport", ""));
+            }
+            return string.Join(" and ", names);
         }
 
         private readonly string _inviteAddress;
@@ -55,6 +72,19 @@ namespace ToyLine.Game
         {
             Net.Update(NowMs);
             if (Net.State == HostState.Running) _clock.Advance(dt);
+            _log.Forward(Net.Log);
+            if (_log.Ended(Run))
+            {
+                long sent = 0, received = 0;
+                for (int p = 1; p < Run.PlayerCount; p++)
+                {
+                    var t = Net.Traffic(p);
+                    sent += t.BytesSent;
+                    received += t.BytesReceived;
+                }
+                NetLog.Write("run over at round " + Run.Round + " (" + Run.Phase + "), " + Run.PlayerCount + " players, desyncs "
+                    + Net.Desyncs + ", sent " + NetLog.Kb(sent) + ", received " + NetLog.Kb(received));
+            }
         }
 
         public override CommandResult Send(Command command) { return Net.Send(command); }

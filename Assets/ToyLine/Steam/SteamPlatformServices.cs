@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Steamworks;
 using ToyLine.Core.Net;
 using ToyLine.Game;
@@ -8,7 +9,7 @@ using UnityEngine;
 namespace ToyLine.Steam
 {
     /// <summary>
-    /// Steam through Steamworks.NET (AppID 480 from <c>steam_appid.txt</c> during M1). Hosting goes through Steam's
+    /// Steam through Steamworks.NET (AppID 480 during M1, see <see cref="DevAppId"/>). Hosting goes through Steam's
     /// relay with a friends-only lobby; friends join by an invite (overlay or the lobby's friends panel) or "Join game"
     /// in the friends list, both only while their game is running: with AppID 480 Steam would start Spacewar, not this
     /// game. Names come from Steam. Achievements, stats, the store page and the demo flag are stubs until M3.
@@ -28,8 +29,21 @@ namespace ToyLine.Steam
         private PlatformJoin _join;
         private bool _running;
 
+        /// <summary>
+        /// Spacewar, Valve's test app, until the game has its own AppID (M3). Steam reads it from
+        /// <c>steam_appid.txt</c> in the working folder: the project in the editor, the game's folder for a Windows
+        /// build, but <c>/</c> for a Mac app opened in Finder; so it also goes in <c>SteamAppId</c>, the variable Steam
+        /// itself sets when it starts a game.
+        /// </summary>
+        public const uint DevAppId = 480;
+
         public SteamPlatformServices()
         {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SteamAppId")) && !File.Exists("steam_appid.txt"))
+            {
+                Environment.SetEnvironmentVariable("SteamAppId", DevAppId.ToString());
+                Environment.SetEnvironmentVariable("SteamGameId", DevAppId.ToString());
+            }
             string error;
             var result = SteamAPI.InitEx(out error);
             if (result != ESteamAPIInitResult.k_ESteamAPIInitResult_OK)
@@ -39,6 +53,7 @@ namespace ToyLine.Steam
             }
             _running = true;
             PlayerName = SteamFriends.GetPersonaName();
+            Debug.Log("[ToyLine] Steam started: app " + SteamUtils.GetAppID() + ", overlay " + (SteamUtils.IsOverlayEnabled() ? "on" : "off"));
             SteamMessaging.Init();
             SteamNetworkingUtils.InitRelayNetworkAccess();
             _lobby = new SteamLobby();
