@@ -1,3 +1,4 @@
+using System;
 using ToyLine.Core;
 
 namespace ToyLine.Game
@@ -36,9 +37,17 @@ namespace ToyLine.Game
             if (Run.Phase == Phase.Battle) Run.ContinueAfterBattle();
         }
 
+        /// <summary>
+        /// Raised in Build right before each Core tick: the moment a bot's or (in M1) a remote player's commands go in,
+        /// as in <see cref="BotRunner"/>. M0's PlayMode tests drive the player with a bot from here.
+        /// </summary>
+        public event Action BeforeTick;
+
         /// <summary>One Core tick; does nothing outside Build.</summary>
         public void Tick()
         {
+            if (Run.Phase != Phase.Build) return;
+            if (BeforeTick != null) BeforeTick();
             if (Run.Phase == Phase.Build) Run.Tick();
         }
     }

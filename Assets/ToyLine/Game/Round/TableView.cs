@@ -227,6 +227,9 @@ namespace ToyLine.Game
 
         public bool IsUnitVisible(int unitId) { return unitId < _units.Count && _units[unitId].Tile.Visible; }
 
+        /// <summary>The cell a unit tile is at or moving to.</summary>
+        public Vector2 UnitCell(int unitId) { return _units[unitId].To; }
+
         public void ClearBattle()
         {
             foreach (var view in _units) view.Tile.Destroy();

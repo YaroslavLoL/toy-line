@@ -24,6 +24,7 @@ namespace ToyLine.Game
         public RunSession Run { get { return _host != null ? _host.Run : null; } }
         /// <summary>Where screens send the player's actions. M0: the <see cref="LocalHost"/>.</summary>
         public ICommandSink Sink { get { return _host; } }
+        public LocalHost Host { get { return _host; } }
         public GameClock Clock { get; private set; }
         public GameInput Input { get; private set; }
         public Canvas Canvas { get; private set; }
