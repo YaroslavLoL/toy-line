@@ -46,6 +46,16 @@ $U -batchmode -projectPath . -runTests -testPlatform EditMode -testResults Logs/
 $U -batchmode -projectPath . -runTests -testPlatform PlayMode -testResults Logs/playmode.xml -logFile Logs/playmode.log
 ```
 
+Dev builds for friends (Windows x64 and macOS, Mono; Windows Build Support (Mono) must be installed in Unity Hub):
+menu **ToyLine → Build**, or
+
+```bash
+$U -batchmode -quit -projectPath . -executeMethod ToyLine.Tools.BuildScript.BuildAll -logFile Logs/build.log
+```
+
+They land in `Build/Windows/` and `Build/macOS/` with `steam_appid.txt` and a README, zipped to
+`Build/ToyLine-Windows.zip` and `Build/ToyLine-macOS.zip` (`docs/MILESTONE-M1.md`, "Як роздати збірку друзям").
+
 Project setup is a script, `Assets/ToyLine/Tools/Editor/ProjectSetup.cs` (menu **ToyLine → Setup**); it is idempotent and
 already applied. It creates the URP assets, the `Main` scene and `Data/GameData.asset` (points at `parts.json`,
 `balance.json`, `Strings.csv`), and sets Active Input Handling to the Input System package.
