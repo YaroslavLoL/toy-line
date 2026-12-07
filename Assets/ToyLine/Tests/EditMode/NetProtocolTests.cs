@@ -31,11 +31,13 @@ namespace ToyLine.Core.Tests
                     new LobbyPlayer { Index = 0, Name = "Host", Ready = true, Connected = true },
                     new LobbyPlayer { Index = 1, Name = "Ïgor \"2\"", Ready = false, Connected = true },
                 },
+                You = 1,
             };
             yield return new Hello { Version = Protocol.Version, DataHash = ulong.MaxValue, Probe = 0x8000000000000001UL, Name = "Ярик" };
             yield return new Welcome { Player = 2, Lobby = lobby };
             yield return new Reject { Reason = "Different game version" };
             yield return new Bye { Reason = "quit" };
+            yield return new KeepAlive();
             yield return lobby;
             yield return new LobbyReady { Ready = true };
             yield return new Start { Seed = 18446744073709551557UL, Players = 4 };
@@ -50,7 +52,7 @@ namespace ToyLine.Core.Tests
             yield return new Step { Round = 1, BuildTick = 0, Commands = new List<Command>() };
             yield return new Continue { Round = 6 };
             yield return new Vote { Kind = VoteKind.Fast, On = true };
-            yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Fast = new List<int>() };
+            yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Fast = new List<int>(), Voters = 3 };
             yield return new PlayerLeft { Player = 3 };
             yield return new Checksum { Round = 12, Battle = 1UL, State = ulong.MaxValue - 1 };
             yield return new ResyncRequest { Round = 4, BuildTick = 640 };

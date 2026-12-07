@@ -20,7 +20,7 @@ namespace ToyLine.Core.Net
         /// <summary>Every message type. A new <see cref="NetMessage"/> must be added here (a test checks).</summary>
         public static readonly Type[] Messages =
         {
-            typeof(Hello), typeof(Welcome), typeof(Reject), typeof(Bye),
+            typeof(Hello), typeof(Welcome), typeof(Reject), typeof(Bye), typeof(KeepAlive),
             typeof(LobbyState), typeof(LobbyReady), typeof(Start), typeof(BackToLobby),
             typeof(Cmd), typeof(CmdResult), typeof(Step), typeof(Continue), typeof(Vote), typeof(VoteState), typeof(PlayerLeft),
             typeof(Checksum), typeof(ResyncRequest), typeof(Snapshot),

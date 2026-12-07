@@ -51,6 +51,11 @@ namespace ToyLine.Core.Net
         public string Reason;
     }
 
+    /// <summary>Either side, after a second with nothing else to send, so silence means a lost peer (<see cref="NetTiming.TimeoutMs"/>).</summary>
+    public sealed class KeepAlive : NetMessage
+    {
+    }
+
     // ---------------------------------------------------------------- lobby
 
     public sealed class LobbyPlayer
@@ -62,10 +67,12 @@ namespace ToyLine.Core.Net
         public bool Connected;
     }
 
-    /// <summary>Host → all, whenever the lobby changes.</summary>
+    /// <summary>Host → each client, whenever the lobby changes. Indices close up when someone leaves the lobby.</summary>
     public sealed class LobbyState : NetMessage
     {
         public List<LobbyPlayer> Players;
+        /// <summary>The receiver's own index in <see cref="Players"/>.</summary>
+        public int You;
     }
 
     /// <summary>Client → host: ready (or not) in the lobby.</summary>
@@ -135,12 +142,13 @@ namespace ToyLine.Core.Net
         public bool On;
     }
 
-    /// <summary>Host → all: who has voted, by player index.</summary>
+    /// <summary>Host → all: who has voted, by player index, out of <see cref="Voters"/> connected players.</summary>
     public sealed class VoteState : NetMessage
     {
         public int Round;
         public List<int> Continue;
         public List<int> Fast;
+        public int Voters;
     }
 
     /// <summary>Host → all: a player left; the host has applied <c>Leave</c> to the run.</summary>

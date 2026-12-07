@@ -267,6 +267,36 @@ namespace ToyLine.Core
         }
     }
 
+    /// <summary>
+    /// One bot playing one seat with <see cref="BotRunner"/>'s timing, for runs driven from outside (an online host or
+    /// client). Call <see cref="Next"/> right before each Build tick; it returns the command to send now, or null.
+    /// </summary>
+    public sealed class BotDriver
+    {
+        private readonly IBuildPolicy _bot;
+        private Rng _rng;
+        private int _due;
+
+        public BotDriver(IBuildPolicy bot, int player, ulong policySeed)
+        {
+            _bot = bot;
+            Player = player;
+            _rng = new Rng(Rng.Derive(policySeed, player));
+        }
+
+        public int Player { get; private set; }
+
+        public Command Next(RunSession s)
+        {
+            if (s.Phase != Phase.Build) return null;
+            if (s.BuildTick == 0) _due = BotRunner.Delay(ref _rng);
+            if (s.BuildTick < _due) return null;
+            var c = _bot.Next(s, Player, ref _rng);
+            _due = s.BuildTick + BotRunner.Delay(ref _rng);
+            return c;
+        }
+    }
+
     /// <summary>Plays a whole run with one bot per player.</summary>
     public static class BotRunner
     {
@@ -314,7 +344,7 @@ namespace ToyLine.Core
             return Play(seed, bots, policySeed, cfg, catalog, out rejected);
         }
 
-        private static int Delay(ref Rng rng)
+        internal static int Delay(ref Rng rng)
         {
             return rng.Range(MinDelayTicks, MaxDelayTicks + 1);
         }
