@@ -22,3 +22,28 @@ dotnet run -c Release --project dotnet/ToyLine.Cli -- bench
 [`Reports/balance.md`](Reports/balance.md) (the brief's §5 targets, ✅/❌) and `Reports/balance.csv`.
 Tuning lives in `Assets/ToyLine/Data/parts.json` and `balance.json`; rule tests use frozen copies in
 `Assets/ToyLine/Tests/EditMode/Fixtures`, so tuning never breaks them.
+
+## Open in Unity
+
+Unity **6.3 LTS (6000.3.30f1)**. Packages, project settings and `.meta` files are committed (M0-T6), the same set as
+Blind Lot: URP with the 2D Renderer, Input System only, uGUI + TextMeshPro, Test Framework, Newtonsoft JSON.
+
+1. Unity Hub → **Projects → Add → Add project from disk** → pick this folder.
+2. Open `Assets/ToyLine/Scenes/Main.unity` and press **Play**. The scene holds only the camera and `GameBoot`; the game
+   is built from code (T7–T8).
+3. Window → General → Test Runner → **EditMode** (Core tests, same as `dotnet test`) and **PlayMode** (game tests) → Run All.
+
+Batchmode, with this project closed in the editor (`U=/Applications/Unity/Hub/Editor/6000.3.30f1/Unity.app/Contents/MacOS/Unity`
+on macOS):
+
+```bash
+$U -batchmode -projectPath . -runTests -testPlatform EditMode -testResults Logs/editmode.xml -logFile Logs/editmode.log
+```
+
+```bash
+$U -batchmode -projectPath . -runTests -testPlatform PlayMode -testResults Logs/playmode.xml -logFile Logs/playmode.log
+```
+
+Project setup is a script, `Assets/ToyLine/Tools/Editor/ProjectSetup.cs` (menu **ToyLine → Setup**); it is idempotent and
+already applied. It creates the URP assets, the `Main` scene and `Data/GameData.asset` (points at `parts.json`,
+`balance.json`, `Strings.csv`), and sets Active Input Handling to the Input System package.

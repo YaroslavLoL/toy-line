@@ -1,0 +1,17 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4300cef33d83547b7af02f997086cd74, type: 3}
+  m_Name: GameData
+  m_EditorClassIdentifier: ToyLine.Game::ToyLine.Game.GameData
+  parts: {fileID: 4900000, guid: 7bcae31caba8e44d6aa4445a9b611eee, type: 3}
+  balance: {fileID: 4900000, guid: c1425cd0fb9d14562a7d8411029d8841, type: 3}
+  strings: {fileID: 4900000, guid: 415037d91cf594f178a5ff9997eb69b5, type: 3}
