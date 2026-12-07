@@ -1,6 +1,5 @@
 using System;
 using ToyLine.Core;
-using TMPro;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -17,6 +16,8 @@ namespace ToyLine.Game
     {
         public static readonly Slot[] Slots = { Slot.Head, Slot.Body, Slot.Tool };
         private static readonly Color Free = new Color32(84, 86, 94, 255);
+        private static readonly Color Wood = new Color32(124, 98, 76, 255);
+        private static readonly Color FreeWood = new Color32(62, 58, 56, 255);
 
         private sealed class Jig
         {
@@ -31,10 +32,11 @@ namespace ToyLine.Game
 
         private sealed class Seat
         {
+            public Renderer Top;
             public Renderer Strip;
             public Jig[] Jigs;
-            public TextMeshProUGUI Title;
-            public TextMeshProUGUI Free;
+            public NameTag Title;
+            public NameTag Free;
             public int Player = -1;
             public Color Color;
         }
@@ -44,7 +46,7 @@ namespace ToyLine.Game
         private readonly RectTransform _ui;
         private readonly int _frameCount;
         private readonly Seat[] _seats;
-        private readonly TextMeshProUGUI _binLabel;
+        private readonly NameTag _binLabel;
 
         public BenchView(RectTransform ui, RoundWorld world, Camera camera, int frames, int seats)
         {
@@ -55,34 +57,32 @@ namespace ToyLine.Game
             _seats = new Seat[seats];
             var root = new GameObject("Benches").transform;
             root.SetParent(world.Root, false);
-            var wood = ToyKit.Mat(new Color32(158, 128, 100, 255), 0f, 0.3f);
             for (int s = 0; s < seats; s++)
             {
                 var seatRoot = new GameObject("Bench " + (s + 1)).transform;
                 seatRoot.SetParent(root, false);
                 float cx = world.SeatCenter(s), w = world.SeatWidth(s);
-                ToyKit.Piece(seatRoot, PrimitiveType.Cube, new Vector3(cx, RoundWorld.BenchTop * 0.5f, world.BenchZ), new Vector3(w, RoundWorld.BenchTop, RoundWorld.BenchDepth), wood).name = "Top";
+                var top = ToyKit.Piece(seatRoot, PrimitiveType.Cube, new Vector3(cx, RoundWorld.BenchTop * 0.5f, world.BenchZ), new Vector3(w, RoundWorld.BenchTop, RoundWorld.BenchDepth), ToyKit.Mat(s == 0 ? Wood : FreeWood, 0f, 0.3f));
+                top.name = "Top";
                 var strip = ToyKit.Piece(seatRoot, PrimitiveType.Cube, new Vector3(cx, RoundWorld.BenchTop * 0.5f + 0.006f, world.BenchZ - RoundWorld.BenchDepth * 0.5f + 0.05f),
                     new Vector3(w + 0.01f, RoundWorld.BenchTop + 0.012f, 0.1f), ToyKit.Mat(Free, 0f, 0.3f));
                 strip.name = "Strip";
-                var seat = new Seat { Strip = strip.GetComponent<Renderer>(), Jigs = new Jig[frames], Color = Free };
+                var seat = new Seat { Top = top.GetComponent<Renderer>(), Strip = strip.GetComponent<Renderer>(), Jigs = new Jig[frames], Color = Free };
                 for (int f = 0; f < frames; f++) seat.Jigs[f] = BuildJig(seatRoot, world.JigPoint(s, f));
-                seat.Title = Ui.Label(ui, "Bench " + (s + 1), s == 0 ? Strings.Get("bench.you") : "", Ui.Small, TextAlignmentOptions.Top, Look.Player);
-                seat.Title.rectTransform.At(Ui.Center, new Vector2(Mathf.Max(260f, w * 90f), 34f));
-                seat.Title.textWrappingMode = TextWrappingModes.NoWrap;
-                seat.Title.overflowMode = TextOverflowModes.Ellipsis;
-                if (s > 0)
+                seat.Title = new NameTag(ui, "Bench " + (s + 1), Ui.Small - 2f, true);
+                if (s == 0) seat.Title.Set(Strings.Get("bench.you"), Look.Player);
+                else
                 {
-                    seat.Free = Ui.Label(ui, "Free " + (s + 1), Strings.Get("bench.free_seat"), Ui.Small, TextAlignmentOptions.Center, Ui.TextDim);
-                    seat.Free.rectTransform.At(Ui.Center, new Vector2(260f, 34f));
+                    seat.Free = new NameTag(ui, "Free " + (s + 1), Ui.Small - 2f, false);
+                    seat.Free.Set(Strings.Get("bench.free_seat"), Ui.TextDim);
                 }
                 _seats[s] = seat;
                 ShowJigs(seat, s == 0);
             }
             _seats[0].Player = 0;
             BuildBin(root, world.BinPoint);
-            _binLabel = Ui.Label(ui, "Bin", Strings.Get("bench.bin"), Ui.Small - 4f, TextAlignmentOptions.Top, Ui.TextDim);
-            _binLabel.rectTransform.At(Ui.Center, new Vector2(160f, 30f));
+            _binLabel = new NameTag(ui, "Bin", Ui.Small - 4f, true);
+            _binLabel.Set(Strings.Get("bench.bin"), Ui.TextDim);
         }
 
         public int Seats { get { return _seats.Length; } }
@@ -106,7 +106,7 @@ namespace ToyLine.Game
 
         /// <summary>The player at a seat, or −1 for a free seat.</summary>
         public int SeatPlayer(int seat) { return _seats[seat].Player; }
-        public string SeatTitle(int seat) { return _seats[seat].Title.text; }
+        public string SeatTitle(int seat) { return _seats[seat].Title.Text; }
 
         /// <summary>The seat that shows <paramref name="player"/>'s bench, or −1.</summary>
         public int SeatOf(int player)
@@ -128,8 +128,9 @@ namespace ToyLine.Game
                 var s = _seats[seat];
                 if (s.Player == -1) continue;
                 s.Player = -1;
-                s.Title.SetIfChanged("");
-                s.Free.gameObject.SetActive(true);
+                s.Title.Set("", Ui.TextDim);
+                s.Free.Visible = true;
+                s.Top.sharedMaterial = ToyKit.Mat(FreeWood, 0f, 0.3f);
                 SetStrip(s, Free);
                 ShowJigs(s, false);
             }
@@ -178,14 +179,14 @@ namespace ToyLine.Game
             if (seat.Player != player)
             {
                 seat.Player = player;
-                if (seat.Free != null) seat.Free.gameObject.SetActive(false);
+                if (seat.Free != null) seat.Free.Visible = false;
+                seat.Top.sharedMaterial = ToyKit.Mat(Wood, 0f, 0.3f);
                 ShowJigs(seat, true);
             }
             string title = player == me ? Strings.Get("bench.you")
                 : state.Left ? Strings.Format("bench.teammate_left", nameOf(player))
                 : nameOf(player);
-            seat.Title.SetIfChanged(title);
-            seat.Title.color = color;
+            seat.Title.Set(title, color);
             SetStrip(seat, color);
 
             var frames = state.Frames;
@@ -222,23 +223,15 @@ namespace ToyLine.Game
         /// <summary>Names under the benches and the bin, over their 3D places (the camera may have moved).</summary>
         private void PlaceLabels()
         {
+            const float front = -0.08f;
             for (int s = 0; s < _seats.Length; s++)
             {
                 var seat = _seats[s];
-                Vector2 local;
-                var front = new Vector3(_world.SeatCenter(s), 0f, _world.BenchZ - RoundWorld.BenchDepth * 0.5f - 0.04f);
-                if (!RoundWorld.LocalOf(_camera, _ui, front, out local)) continue;
-                seat.Title.rectTransform.anchoredPosition = local + new Vector2(0f, -18f);
-                if (seat.Free != null && seat.Free.gameObject.activeSelf)
-                {
-                    Vector2 middle;
-                    if (RoundWorld.LocalOf(_camera, _ui, new Vector3(_world.SeatCenter(s), RoundWorld.BenchTop, _world.BenchZ), out middle))
-                        seat.Free.rectTransform.anchoredPosition = middle;
-                }
+                seat.Title.Place(_camera, _ui, new Vector3(_world.FramesCenter(s), 0f, front), new Vector2(0f, -4f));
+                if (seat.Free != null && seat.Free.Visible)
+                    seat.Free.Place(_camera, _ui, new Vector3(_world.SeatCenter(s), RoundWorld.BenchTop, _world.BenchZ));
             }
-            Vector2 bin;
-            var binFront = _world.BinPoint + new Vector3(0f, -RoundWorld.BenchTop, -RoundWorld.BenchDepth * 0.5f - 0.04f);
-            if (RoundWorld.LocalOf(_camera, _ui, binFront, out bin)) _binLabel.rectTransform.anchoredPosition = bin + new Vector2(0f, -18f);
+            _binLabel.Place(_camera, _ui, new Vector3(_world.BinPoint.x, 0f, front), new Vector2(0f, -4f));
         }
 
         // ---------------------------------------------------------------- models

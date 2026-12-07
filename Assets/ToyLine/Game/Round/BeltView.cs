@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using ToyLine.Core;
-using TMPro;
 using UnityEngine;
 
 namespace ToyLine.Game
@@ -33,7 +32,7 @@ namespace ToyLine.Game
         private readonly Transform _root;
         private readonly Dictionary<int, PartModel> _parts = new Dictionary<int, PartModel>();
         private readonly List<Transform> _ribs = new List<Transform>();
-        private readonly TextMeshProUGUI _next;
+        private readonly NameTag _next;
         private GameObject _nextModel;
         private PartStack _nextStack;
 
@@ -50,13 +49,11 @@ namespace ToyLine.Game
             int count = Mathf.FloorToInt((world.BeltEnd - world.BeltStart) / RibSpacing);
             for (int i = 0; i < count; i++)
                 _ribs.Add(ToyKit.Piece(ribs, PrimitiveType.Cube, Vector3.zero, new Vector3(0.05f, 0.008f, RoundWorld.BeltDepth - 0.08f), rib).transform);
-            _next = Ui.Label(ui, "Next", "", Ui.Small, TextAlignmentOptions.Top, Ui.TextDim);
-            _next.rectTransform.At(Ui.Center, new Vector2(320f, 34f));
-            _next.textWrappingMode = TextWrappingModes.NoWrap;
+            _next = new NameTag(ui, "Next", Ui.Small - 4f, true);
         }
 
         public int Count { get { return _parts.Count; } }
-        public string NextText { get { return _next.text; } }
+        public string NextText { get { return _next.Text; } }
 
         public bool Shows(int instanceId) { return _parts.ContainsKey(instanceId); }
 
@@ -154,11 +151,8 @@ namespace ToyLine.Game
                     _nextModel.transform.localPosition = _world.HopperPoint;
                 }
             }
-            _next.SetIfChanged(upcoming.IsEmpty ? "" : Strings.Format("belt.next", Look.Part(upcoming)));
-            if (upcoming.IsEmpty) return;
-            Vector2 local;
-            var under = new Vector3(_world.HopperPoint.x, 0f, _world.BeltZ - RoundWorld.HopperSize * 0.5f - 0.12f);
-            if (RoundWorld.LocalOf(_camera, _ui, under, out local)) _next.rectTransform.anchoredPosition = local + new Vector2(0f, -16f);
+            _next.Set(upcoming.IsEmpty ? "" : Strings.Format("belt.next", Look.Part(upcoming)), Ui.TextDim);
+            if (!upcoming.IsEmpty) _next.Place(_camera, _ui, new Vector3(_world.HopperPoint.x, 0f, _world.BeltZ - RoundWorld.HopperSize * 0.5f - 0.05f), new Vector2(0f, -4f));
         }
 
         private void RemoveExcept(HashSet<int> keep)

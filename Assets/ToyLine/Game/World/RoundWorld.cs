@@ -138,6 +138,9 @@ namespace ToyLine.Game
         }
 
         public float SeatCenter(int seat) { return _seatLeft[seat] + _seatWidth[seat] * 0.5f; }
+
+        /// <summary>The middle of a seat's frame stands along x (its bench's name goes under it).</summary>
+        public float FramesCenter(int seat) { return _seatLeft[seat] + (SeatPad + _frames * (JigSize + SeatPad)) * 0.5f; }
         public float SeatWidth(int seat) { return _seatWidth[seat]; }
 
         /// <summary>Where a toy put together on frame <paramref name="frame"/> of a seat stands (the middle of its stand).</summary>
@@ -252,7 +255,8 @@ namespace ToyLine.Game
 
         // ---------------------------------------------------------------- scenery
 
-        private static readonly Color Wood = new Color32(118, 98, 84, 255);
+        // Dark walnut: the board, the belt and the benches stand out on it, and names in the players' colours read.
+        private static readonly Color Wood = new Color32(82, 64, 52, 255);
         private static readonly Color TeamLight = new Color32(74, 88, 110, 255);
         private static readonly Color TeamDark = new Color32(64, 77, 97, 255);
         private static readonly Color EnemyLight = new Color32(106, 72, 76, 255);
