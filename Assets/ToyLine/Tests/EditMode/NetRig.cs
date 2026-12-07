@@ -16,11 +16,13 @@ namespace ToyLine.Core.Tests
         public const ulong Probe = 0x9_0BE;
         public const int TickMs = 50;
 
+        /// <summary>The simulated network (null when the rig runs on real TCP sockets).</summary>
         public readonly LoopbackNetwork Network;
-        public readonly LoopbackTransport HostEnd;
+        public readonly ITransport HostEnd;
+        public readonly string HostAddress;
         public readonly NetHost Host;
         public readonly List<NetClient> Clients = new List<NetClient>();
-        public readonly Dictionary<NetClient, LoopbackTransport> Ends = new Dictionary<NetClient, LoopbackTransport>();
+        public readonly Dictionary<NetClient, ITransport> Ends = new Dictionary<NetClient, ITransport>();
         public readonly BalanceConfig Config;
         public readonly PartCatalog Catalog;
 
@@ -37,12 +39,29 @@ namespace ToyLine.Core.Tests
         }
 
         public NetRig(LinkConditions link, ulong seed = 1, BalanceConfig cfg = null)
+            : this(new LoopbackNetwork(link, seed), seed, cfg)
+        {
+        }
+
+        /// <summary>A rig on real sockets: the host listens on a free port of 127.0.0.1. Close it with <see cref="Shutdown"/>.</summary>
+        public static NetRig Tcp(ulong seed = 1, BalanceConfig cfg = null)
+        {
+            return new NetRig(null, seed, cfg);
+        }
+
+        private NetRig(LoopbackNetwork network, ulong seed, BalanceConfig cfg)
         {
             Config = cfg ?? TestData.Config;
             Catalog = TestData.Catalog;
-            Network = new LoopbackNetwork(link, seed);
-            HostEnd = Network.CreateEnd("host");
+            Network = network;
+            if (network != null)
+            {
+                HostEnd = network.CreateEnd("host");
+                HostAddress = "host";
+            }
+            else HostEnd = new TcpTransport(0);
             Host = new NetHost(HostEnd, Config, Catalog, DataHash, Probe, "Host");
+            if (network == null) HostAddress = "127.0.0.1:" + ((TcpTransport)HostEnd).LocalPort;
             _rng = new Rng(Rng.Derive(seed, 77));
             StepMs = 10;
             VoteAfterMs = 2000;
@@ -59,9 +78,9 @@ namespace ToyLine.Core.Tests
 
         public NetClient Join(string name, ulong dataHash = DataHash, ulong probe = Probe)
         {
-            var end = Network.CreateEnd(name);
+            ITransport end = Network != null ? (ITransport)Network.CreateEnd(name) : new TcpTransport();
             var client = new NetClient(end, Config, Catalog, dataHash, probe, name);
-            client.Connect("host");
+            client.Connect(HostAddress);
             Clients.Add(client);
             Ends[client] = end;
             return client;
@@ -70,17 +89,28 @@ namespace ToyLine.Core.Tests
         /// <summary>A lobby of <paramref name="players"/> (the host and the rest as clients), everyone ready.</summary>
         public static NetRig Lobby(int players, LinkConditions link, ulong seed = 1, BalanceConfig cfg = null)
         {
-            var rig = new NetRig(link, seed, cfg);
+            return Fill(new NetRig(link, seed, cfg), players);
+        }
+
+        public static NetRig Fill(NetRig rig, int players)
+        {
             for (int i = 1; i < players; i++)
             {
                 // One at a time, so client i is player i + 1 whatever the jitter.
                 var c = rig.Join("P" + (i + 1));
-                rig.RunUntil(() => c.State == ClientState.Lobby, 5000);
+                rig.WaitFor(() => c.State == ClientState.Lobby);
             }
-            rig.RunUntil(() => rig.Clients.All(c => c.Lobby.Players.Count == players), 5000);
+            rig.WaitFor(() => rig.Clients.All(c => c.Lobby.Players.Count == players));
             foreach (var c in rig.Clients) c.SetLobbyReady(true);
-            rig.RunUntil(() => rig.Host.CanStart, 5000);
+            rig.WaitFor(() => rig.Host.CanStart);
             return rig;
+        }
+
+        /// <summary>Everyone leaves and the host closes (frees the sockets of a TCP rig).</summary>
+        public void Shutdown()
+        {
+            foreach (var c in Clients) if (c.State == ClientState.Lobby || c.State == ClientState.Running) c.Leave();
+            Host.Close(null);
         }
 
         /// <summary>Starts a run and lets every client receive it.</summary>
@@ -88,7 +118,7 @@ namespace ToyLine.Core.Tests
         {
             Host.StartRun(runSeed);
             _lastTick = Now;
-            RunUntil(() => Clients.Where(c => c.State != ClientState.Left).All(c => c.State == ClientState.Running), 5000);
+            WaitFor(() => Clients.Where(c => c.State != ClientState.Left).All(c => c.State == ClientState.Running));
         }
 
         /// <summary>Puts a bot of <paramref name="kind"/> on every seat, the host's included.</summary>
@@ -115,8 +145,21 @@ namespace ToyLine.Core.Tests
             }
         }
 
+        /// <summary>
+        /// On TCP the rig's clock runs at most this many times faster than real time, so a socket always gets real
+        /// time to deliver: the 10 s timeout is still 50 real ms.
+        /// </summary>
+        public const int MaxTcpSpeed = 200;
+
+        private System.Diagnostics.Stopwatch _real;
+
         public void Step()
         {
+            if (Network == null)
+            {
+                if (_real == null) _real = System.Diagnostics.Stopwatch.StartNew();
+                while (Now / MaxTcpSpeed > _real.ElapsedMilliseconds) System.Threading.Thread.Sleep(1);
+            }
             Now += StepMs;
             Host.Update(Now);
             if (Host.State == HostState.Running && Host.Run.Phase == Phase.Build)
@@ -147,6 +190,28 @@ namespace ToyLine.Core.Tests
             {
                 if (Now >= end) throw new TimeoutException("not done after " + limitMs + " ms (at " + Now + " ms)");
                 Step();
+            }
+        }
+
+        /// <summary>
+        /// Waits for something the network has to do. On the loopback network that takes virtual time (up to 5 s).
+        /// On TCP a connect completes on the operating system's time, not the rig's, so the rig updates everyone
+        /// without moving its clock (no ticks, no timeouts) for up to 5 real seconds.
+        /// </summary>
+        public void WaitFor(Func<bool> done)
+        {
+            if (Network != null)
+            {
+                RunUntil(done, 5000);
+                return;
+            }
+            var real = System.Diagnostics.Stopwatch.StartNew();
+            while (!done())
+            {
+                if (real.ElapsedMilliseconds > 5000) throw new TimeoutException("not done after 5 s of real time");
+                Host.Update(Now);
+                foreach (var c in Clients) c.Update(Now);
+                System.Threading.Thread.Sleep(1);
             }
         }
 

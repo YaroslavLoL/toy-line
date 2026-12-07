@@ -365,7 +365,7 @@ namespace ToyLine.Core.Tests
             rig.Run(2000);
             var frozen = rig.Clients[0];
             int player = frozen.Player;
-            rig.Network.Isolate(rig.Ends[frozen]);
+            rig.Network.Isolate((LoopbackTransport)rig.Ends[frozen]);
             rig.Run(NetTiming.TimeoutMs - 1000);
             Assert.IsFalse(rig.Host.Run.Players[player].Left, "not yet");
             rig.Run(2000);
@@ -402,7 +402,7 @@ namespace ToyLine.Core.Tests
             var rig = NetRig.Lobby(2, Lan);
             rig.Start(82);
             rig.Run(2000);
-            rig.Network.Isolate(rig.HostEnd);
+            rig.Network.Isolate((LoopbackTransport)rig.HostEnd);
             rig.Run(NetTiming.TimeoutMs + 1000);
             Assert.AreEqual(ClientState.HostLeft, rig.Clients[0].State);
             Assert.AreEqual("Host is not responding", rig.Clients[0].Reason);
