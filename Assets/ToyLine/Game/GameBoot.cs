@@ -1,18 +1,17 @@
-using ToyLine.Core;
 using UnityEngine;
 
 namespace ToyLine.Game
 {
     /// <summary>
-    /// Entry point of the Main scene. The scene holds only the camera and this object; everything else is built from
-    /// code (T7: screens, T8: the round). For now it loads the Core data, so a broken parts.json or balance.json fails
-    /// at start.
+    /// Entry point of the Main scene: loads the strings table and builds the <see cref="ScreenRouter"/>.
+    /// The scene holds only the camera and this object; every screen is built from code.
     /// </summary>
     public sealed class GameBoot : MonoBehaviour
     {
         [SerializeField] private GameData data;
 
         public GameData Data { get { return data; } }
+        public ScreenRouter Router { get; private set; }
 
         private void Awake()
         {
@@ -22,7 +21,9 @@ namespace ToyLine.Game
                 enabled = false;
                 return;
             }
-            Debug.Log("[ToyLine] Core " + CoreInfo.Version + ": " + data.Catalog.All.Count + " parts, " + data.Balance.Rounds + " rounds");
+            Strings.Load(data.StringsCsv);
+            Router = gameObject.AddComponent<ScreenRouter>();
+            Router.Init(data);
         }
     }
 }

@@ -1,2 +1,27 @@
 key,en
 game.title,TOY LINE
+game.tagline,Grab parts off the belt. Build wind-up toys. Beat the army.
+menu.seed,Seed
+menu.seed_hint,random
+menu.play,Play
+menu.quit,Quit
+menu.build,Grey build M0
+pause.title,PAUSED
+pause.info,Seed {0} · Round {1}
+pause.resume,Resume
+pause.menu,Main Menu
+pause.quit,Quit Game
+round.title,Round {0} of {1}
+round.springs,Springs {0}
+round.build,Build · {0} s left
+round.battle_won,Battle won
+round.battle_lost,Battle lost
+round.placeholder,"The table, the belt and the bench come in T8."
+round.ready,Ready
+round.unready,Not Ready
+round.continue,Continue
+round.pause,Pause (Esc)
+end.victory,VICTORY
+end.defeat,DEFEAT
+end.round,Round {0} of {1}
+end.new_run,New Run
