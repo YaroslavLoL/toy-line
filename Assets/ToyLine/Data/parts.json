@@ -1,0 +1,18 @@
+{
+  "parts": [
+    { "id": "knight_helmet", "name": "Knight Helmet", "family": "Tin",   "slot": "Head", "behavior": "Brawler", "armorBonus": 2 },
+    { "id": "bear_head",     "name": "Bear Head",     "family": "Plush", "slot": "Head", "behavior": "Guard",   "hpBonus": 10 },
+    { "id": "owl_head",      "name": "Owl Head",      "family": "Wood",  "slot": "Head", "behavior": "Sniper",  "damageBonus": 1 },
+
+    { "id": "tin_can",       "name": "Tin Can",       "family": "Tin",   "slot": "Body", "hp": 40, "armor": 2, "moveTicks": 14 },
+    { "id": "plush_belly",   "name": "Plush Belly",   "family": "Plush", "slot": "Body", "hp": 60, "moveTicks": 12, "regen": 1 },
+    { "id": "wood_block",    "name": "Wood Block",    "family": "Wood",  "slot": "Body", "hp": 30, "moveTicks": 8 },
+
+    { "id": "saw",           "name": "Saw",           "family": "Tin",   "slot": "Tool", "kind": "Attack", "damage": 4,  "range": 1, "interval": 10 },
+    { "id": "hammer",        "name": "Hammer",        "family": "Tin",   "slot": "Tool", "kind": "Attack", "damage": 12, "range": 1, "interval": 30 },
+    { "id": "cork_popper",   "name": "Cork Popper",   "family": "Plush", "slot": "Tool", "kind": "Attack", "damage": 5,  "range": 3, "interval": 20 },
+    { "id": "wrench",        "name": "Wrench",        "family": "Plush", "slot": "Tool", "kind": "Heal",   "heal": 6,    "range": 2, "interval": 30 },
+    { "id": "slingshot",     "name": "Slingshot",     "family": "Wood",  "slot": "Tool", "kind": "Attack", "damage": 6,  "range": 4, "interval": 24 },
+    { "id": "drum",          "name": "Drum",          "family": "Wood",  "slot": "Tool", "kind": "Aura",   "damage": 2,  "range": 1, "interval": 20 }
+  ]
+}

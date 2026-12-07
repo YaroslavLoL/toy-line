@@ -1,0 +1,89 @@
+{
+  "rounds": 12,
+  "lives": 3,
+  "ticksPerSecond": 20,
+  "maxPlayers": 4,
+  "build": {
+    "ticks": 700,
+    "readyMinTicks": 200,
+    "frames": 2
+  },
+  "belt": {
+    "length": 1600,
+    "speedPerTick": 7,
+    "spawnIntervalTicks": [24, 16, 12, 10],
+    "slotWeights": [30, 30, 40],
+    "starWeights": [
+      { "fromRound": 1, "value": [90, 10, 0] },
+      { "fromRound": 5, "value": [60, 35, 5] },
+      { "fromRound": 9, "value": [35, 50, 15] }
+    ]
+  },
+  "toyLimit": [
+    { "fromRound": 1, "value": 3 },
+    { "fromRound": 4, "value": 4 },
+    { "fromRound": 7, "value": 5 },
+    { "fromRound": 10, "value": 6 }
+  ],
+  "board": {
+    "columns": 12,
+    "rows": 6,
+    "teamColumns": 6
+  },
+  "battle": {
+    "maxTicks": 1200,
+    "retargetTicks": 20,
+    "regenTicks": 20,
+    "guardRadius": 2,
+    "auraRadius": 2,
+    "auraIntervalPercent": 80,
+    "minInterval": 2
+  },
+  "synergy": {
+    "thresholds": [2, 4, 6],
+    "tinArmor": [2, 4, 7],
+    "plushRegen": [1, 2, 4],
+    "woodIntervalPercent": [15, 30, 45],
+    "fullSetHpPercent": 20
+  },
+  "army": {
+    "budgetBase": 6,
+    "budgetPerRound": 4,
+    "playerScalePercent": [100, 180, 260, 340],
+    "secondFamilyChancePercent": 50,
+    "primaryPercent": 70,
+    "secondaryPercent": 20
+  },
+  "bosses": [
+    {
+      "id": "jack_in_the_box",
+      "name": "Jack-in-the-Box",
+      "round": 6,
+      "behavior": "Brawler",
+      "hp": 400,
+      "armor": 2,
+      "damage": 10,
+      "range": 1,
+      "interval": 20,
+      "moveTicks": 12,
+      "escortBudgetPercent": 50,
+      "jumpEveryTicks": 100,
+      "armyIntervalPercent": 0
+    },
+    {
+      "id": "tin_general",
+      "name": "Tin General",
+      "round": 12,
+      "behavior": "Brawler",
+      "hp": 900,
+      "armor": 3,
+      "damage": 8,
+      "range": 3,
+      "interval": 16,
+      "moveTicks": 16,
+      "escortBudgetPercent": 60,
+      "jumpEveryTicks": 0,
+      "armyIntervalPercent": 80
+    }
+  ]
+}
