@@ -63,7 +63,9 @@
     "maxTicks": 1800,
     "rangedStopPercent": 80,
     "jackRingRadius": 1200,
-    "jackRingTicks": 20
+    "jackRingTicks": 20,
+    "botWindRange": 4000,
+    "botWindSafe": 2000
   },
   "hero": {
     "hpPercent": 200,

@@ -212,6 +212,8 @@ namespace ToyLine.Core
         private readonly List<Fighter> _fighters = new List<Fighter>();
         private readonly List<Projectile> _projectiles = new List<Projectile>();
         private readonly List<ArenaEvent> _events = new List<ArenaEvent>();
+        /// <summary>Scratch for a melee blow's targets.</summary>
+        private readonly List<Fighter> _hits = new List<Fighter>();
         private readonly long[] _maxHp = new long[2];
         private Intent[] _intents = new Intent[0];
         private int _nextProjectile = 1;
@@ -392,21 +394,32 @@ namespace ToyLine.Core
         }
 
         /// <summary>Pushes a fighter out of every obstacle it overlaps and back inside the arena.</summary>
-        private void Resolve(Fighter f)
+        private void Resolve(Fighter f) { Fit(f.Radius, ref f.X, ref f.Y); }
+
+        /// <summary>Moves a body of <paramref name="radius"/> at (x, y) out of every obstacle it overlaps and back inside the arena.</summary>
+        internal void Fit(int radius, ref int x, ref int y)
         {
             for (int pass = 0; pass < 3; pass++)
             {
                 bool clear = true;
                 foreach (var o in _layout.Obstacles)
                 {
-                    if (o.Clear(f.X, f.Y, f.Radius)) continue;
+                    if (o.Clear(x, y, radius)) continue;
                     clear = false;
-                    Geometry.PushOut(o, f.Radius, ref f.X, ref f.Y);
+                    Geometry.PushOut(o, radius, ref x, ref y);
                 }
-                f.X = Clamp(f.X, f.Radius, _a.Width - f.Radius);
-                f.Y = Clamp(f.Y, f.Radius, _a.Depth - f.Radius);
+                x = Clamp(x, radius, _a.Width - radius);
+                y = Clamp(y, radius, _a.Depth - radius);
                 if (clear) break;
             }
+        }
+
+        /// <summary>Puts a fighter at (x, y), out of obstacles (Jack's landing).</summary>
+        internal void Place(Fighter f, int x, int y)
+        {
+            f.X = x;
+            f.Y = y;
+            Resolve(f);
         }
 
         /// <summary>Overlapping bodies push each other apart, half each; a boss is not pushed by a toy. Downed heroes do not block.</summary>
@@ -463,17 +476,31 @@ namespace ToyLine.Core
         private void Swing(Fighter f, int tick)
         {
             Emit(tick, ArenaEventType.Swing, f.Id, -1, 0, f.FaceX, f.FaceY);
-            var hits = new List<Fighter>();
+            _hits.Clear();
             foreach (var e in _fighters)
-                if (e.Standing && e.Side != f.Side && InMeleeReach(f, e)) hits.Add(e);
-            hits.Sort((p, q) =>
+                if (e.Standing && e.Side != f.Side && InMeleeReach(f, e)) _hits.Add(e);
+            // The nearest first (ties to the lower id), at most meleeTargets of them; hits land after the choice.
+            int count = Math.Min(_hits.Count, _a.MeleeTargets);
+            for (int k = 0; k < count; k++)
             {
-                long dp = Geometry.Dist2(f.X, f.Y, p.X, p.Y), dq = Geometry.Dist2(f.X, f.Y, q.X, q.Y);
-                return dp != dq ? dp.CompareTo(dq) : p.Id.CompareTo(q.Id);
-            });
-            for (int k = 0; k < hits.Count && k < _a.MeleeTargets; k++)
+                int best = k;
+                long bestD = Geometry.Dist2(f.X, f.Y, _hits[k].X, _hits[k].Y);
+                for (int j = k + 1; j < _hits.Count; j++)
+                {
+                    long d = Geometry.Dist2(f.X, f.Y, _hits[j].X, _hits[j].Y);
+                    if (d < bestD || (d == bestD && _hits[j].Id < _hits[best].Id))
+                    {
+                        best = j;
+                        bestD = d;
+                    }
+                }
+                var swap = _hits[k];
+                _hits[k] = _hits[best];
+                _hits[best] = swap;
+            }
+            for (int k = 0; k < count; k++)
             {
-                var e = hits[k];
+                var e = _hits[k];
                 Damage(f.Id, e, f.Stats.Damage, tick);
                 if (e.Standing && e.Boss == null && _a.Knockback > 0)
                 {
@@ -789,6 +816,8 @@ namespace ToyLine.Core
                 h = BattleSim.Mix(h, f.DownTicks);
                 h = BattleSim.Mix(h, f.Target);
                 h = BattleSim.Mix(h, f.RingLeft);
+                h = BattleSim.Mix(h, f.RingX);
+                h = BattleSim.Mix(h, f.RingY);
                 h = BattleSim.Mix(h, (f.Alive ? 1 : 0) | (f.Down ? 2 : 0) | (f.Ai ? 4 : 0));
             }
             h = BattleSim.Mix(h, _projectiles.Count);
@@ -830,6 +859,62 @@ namespace ToyLine.Core
         public static long DivAway(long a, long b)
         {
             return a >= 0 ? (a + b - 1) / b : -((-a + b - 1) / b);
+        }
+
+        /// <summary>
+        /// Whether a circle of <paramref name="radius"/> going straight from (x1, y1) to (x2, y2) stays clear of the
+        /// obstacle (touching is clear): the distance from the segment to the obstacle is at least the radius.
+        /// </summary>
+        public static bool SweepClear(Obstacle o, long x1, long y1, long x2, long y2, long radius)
+        {
+            if (o.Shape == ObstacleShape.Round) return !Near(o.X, o.Y, x1, y1, x2, y2, o.R + radius);
+            long r2 = radius * radius;
+            if (BoxDist2(o, x1, y1) < r2 || BoxDist2(o, x2, y2) < r2) return false;
+            if (Crosses(o, x1, y1, x2, y2)) return false;
+            // Neither end is near and the segment does not pass through: the nearest point of the box is a corner.
+            return !Near(o.MinX, o.MinY, x1, y1, x2, y2, radius) && !Near(o.MaxX, o.MinY, x1, y1, x2, y2, radius)
+                && !Near(o.MinX, o.MaxY, x1, y1, x2, y2, radius) && !Near(o.MaxX, o.MaxY, x1, y1, x2, y2, radius);
+        }
+
+        /// <summary>Whether the point (px, py) is nearer than <paramref name="reach"/> to the segment.</summary>
+        public static bool Near(long px, long py, long x1, long y1, long x2, long y2, long reach)
+        {
+            long dx = x2 - x1, dy = y2 - y1;
+            long len2 = dx * dx + dy * dy;
+            long t = (px - x1) * dx + (py - y1) * dy;
+            long r2 = reach * reach;
+            if (len2 == 0 || t <= 0) return Dist2(px, py, x1, y1) < r2;
+            if (t >= len2) return Dist2(px, py, x2, y2) < r2;
+            long cross = (px - x1) * dy - (py - y1) * dx;
+            return cross * cross < r2 * len2;
+        }
+
+        /// <summary>Squared distance from a point to a box obstacle (0 inside).</summary>
+        public static long BoxDist2(Obstacle o, long x, long y)
+        {
+            long qx = Math.Max(o.MinX, Math.Min(o.MaxX, x)), qy = Math.Max(o.MinY, Math.Min(o.MaxY, y));
+            return Dist2(x, y, qx, qy);
+        }
+
+        /// <summary>Whether the segment passes through the inside of a box obstacle (running along a side does not).</summary>
+        private static bool Crosses(Obstacle o, long x1, long y1, long x2, long y2)
+        {
+            if (Math.Max(x1, x2) <= o.MinX || Math.Min(x1, x2) >= o.MaxX) return false;
+            if (Math.Max(y1, y2) <= o.MinY || Math.Min(y1, y2) >= o.MaxY) return false;
+            long dx = x2 - x1, dy = y2 - y1;
+            int pos = 0, neg = 0;
+            Tally(dx, dy, o.MinX - x1, o.MinY - y1, ref pos, ref neg);
+            Tally(dx, dy, o.MaxX - x1, o.MinY - y1, ref pos, ref neg);
+            Tally(dx, dy, o.MinX - x1, o.MaxY - y1, ref pos, ref neg);
+            Tally(dx, dy, o.MaxX - x1, o.MaxY - y1, ref pos, ref neg);
+            return pos > 0 && neg > 0;
+        }
+
+        private static void Tally(long dx, long dy, long cx, long cy, ref int pos, ref int neg)
+        {
+            long s = dx * cy - dy * cx;
+            if (s > 0) pos++;
+            else if (s < 0) neg++;
         }
 
         /// <summary>Moves a circle of <paramref name="radius"/> at (x, y) just out of the obstacle, along the shortest way.</summary>

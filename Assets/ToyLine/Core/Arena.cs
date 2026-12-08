@@ -59,6 +59,9 @@ namespace ToyLine.Core
         public int RangedStopPercent;
         public int JackRingRadius;
         public int JackRingTicks;
+        /// <summary>An AI hero goes to wind up a downed teammate this close, when no enemy stands within BotWindSafe of it.</summary>
+        public int BotWindRange;
+        public int BotWindSafe;
 
         public List<string> Validate()
         {
@@ -78,6 +81,7 @@ namespace ToyLine.Core
             if (CountdownTicks < 0 || MaxTicks <= CountdownTicks) e.Add("arena: countdown or maxTicks invalid");
             if (RangedStopPercent < 1 || RangedStopPercent > 100) e.Add("arena.rangedStopPercent invalid");
             if (JackRingRadius < 1 || JackRingTicks < 1) e.Add("arena: Jack's ring invalid");
+            if (BotWindRange < WindReach || BotWindSafe < 0) e.Add("arena: bot wind-up invalid");
             return e;
         }
     }
@@ -163,6 +167,13 @@ namespace ToyLine.Core
         /// <summary>Used on boss rounds only (and only there).</summary>
         public bool Boss;
         public List<Obstacle> Obstacles = new List<Obstacle>();
+
+        /// <summary>Whether a body of <paramref name="radius"/> can go straight from one point to the other without overlapping an obstacle (touching is fine).</summary>
+        public bool LineClear(int x1, int y1, int x2, int y2, int radius)
+        {
+            foreach (var o in Obstacles) if (!Geometry.SweepClear(o, x1, y1, x2, y2, radius)) return false;
+            return true;
+        }
 
         public override string ToString() { return Id; }
     }
@@ -327,6 +338,12 @@ namespace ToyLine.Core
         private static readonly int[] StepY = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
         private readonly bool[] _free;
+        /// <summary>Per cell, a bit per step in <see cref="StepX"/> order: the neighbour is free and, on a diagonal, no corner is cut.</summary>
+        private readonly byte[] _moves;
+        private readonly int[] _offset = new int[StepX.Length];
+        /// <summary>Dial's buckets, reused by every <see cref="Distances"/> call.</summary>
+        private int[][] _bucket;
+        private int[] _bucketCount;
 
         public NavGrid(ArenaLayout layout, ArenaConfig cfg, int radius)
         {
@@ -347,6 +364,24 @@ namespace ToyLine.Core
                     _free[r * Cols + c] = free;
                 }
             }
+            for (int s = 0; s < StepX.Length; s++) _offset[s] = StepY[s] * Cols + StepX[s];
+            _moves = new byte[_free.Length];
+            for (int r = 0; r < Rows; r++)
+            {
+                for (int c = 0; c < Cols; c++)
+                {
+                    if (!_free[r * Cols + c]) continue;
+                    int m = 0;
+                    for (int s = 0; s < StepX.Length; s++)
+                    {
+                        int nc = c + StepX[s], nr = r + StepY[s];
+                        if (!IsFree(nc, nr)) continue;
+                        if (s >= 4 && (!IsFree(nc, r) || !IsFree(c, nr))) continue;
+                        m |= 1 << s;
+                    }
+                    _moves[r * Cols + c] = (byte)m;
+                }
+            }
         }
 
         public int Cell { get; private set; }
@@ -361,6 +396,12 @@ namespace ToyLine.Core
         public int CenterX(int index) { return (index % Cols) * Cell + Cell / 2; }
         public int CenterY(int index) { return (index / Cols) * Cell + Cell / 2; }
 
+        /// <summary>Whether a body in cell <paramref name="index"/> may step to the neighbour <paramref name="step"/> (0..7: +x, −x, +y, −y, then the diagonals).</summary>
+        public bool CanStep(int index, int step) { return (_moves[index] & (1 << step)) != 0; }
+
+        /// <summary>The cell one <paramref name="step"/> from <paramref name="index"/> (check <see cref="CanStep"/> first).</summary>
+        public int Neighbour(int index, int step) { return index + _offset[step]; }
+
         /// <summary>The cell a point is in (clamped to the grid).</summary>
         public int IndexOf(int x, int y)
         {
@@ -368,43 +409,53 @@ namespace ToyLine.Core
             return r * Cols + c;
         }
 
-        /// <summary>Cost to reach every cell from <paramref name="from"/> (−1: cannot). Dial's algorithm; neighbours in a fixed order.</summary>
+        /// <summary>
+        /// Cost to reach every cell from <paramref name="from"/> (−1: cannot). Dial's algorithm: costs are 10 and 14, so
+        /// 15 buckets in a ring hold everything still to do. Not for two threads at once (the buckets are reused).
+        /// </summary>
         public int[] Distances(int from)
         {
             var dist = new int[_free.Length];
             for (int i = 0; i < dist.Length; i++) dist[i] = -1;
             if (!_free[from]) return dist;
-            var buckets = new List<int>[Diagonal + 1];
-            for (int i = 0; i < buckets.Length; i++) buckets[i] = new List<int>();
-            var done = new bool[_free.Length];
+            const int Buckets = Diagonal + 1;
+            if (_bucket == null)
+            {
+                // A cell sits in one bucket at most once at a time: the costs it is queued with differ and lie within 14 of each other.
+                _bucket = new int[Buckets][];
+                for (int b = 0; b < Buckets; b++) _bucket[b] = new int[_free.Length];
+                _bucketCount = new int[Buckets];
+            }
+            else
+            {
+                Array.Clear(_bucketCount, 0, Buckets);
+            }
             dist[from] = 0;
-            buckets[0].Add(from);
+            _bucket[0][_bucketCount[0]++] = from;
             int pending = 1;
             for (int cost = 0; pending > 0; cost++)
             {
-                var bucket = buckets[cost % buckets.Length];
-                for (int k = 0; k < bucket.Count; k++)
+                int b = cost % Buckets;
+                var bucket = _bucket[b];
+                for (int k = 0; k < _bucketCount[b]; k++)
                 {
                     int i = bucket[k];
                     pending--;
-                    if (done[i] || dist[i] != cost) continue;
-                    done[i] = true;
-                    int c = i % Cols, r = i / Cols;
-                    for (int s = 0; s < StepX.Length; s++)
+                    if (dist[i] != cost) continue; // queued again later with a lower cost
+                    int moves = _moves[i];
+                    for (int s = 0; s < 8; s++)
                     {
-                        int nc = c + StepX[s], nr = r + StepY[s];
-                        if (!IsFree(nc, nr)) continue;
-                        bool diagonal = s >= 4;
-                        if (diagonal && (!IsFree(nc, r) || !IsFree(c, nr))) continue;
-                        int n = nr * Cols + nc;
-                        int d = cost + (diagonal ? Diagonal : Straight);
-                        if (done[n] || (dist[n] >= 0 && dist[n] <= d)) continue;
+                        if ((moves & (1 << s)) == 0) continue;
+                        int n = i + _offset[s];
+                        int d = cost + (s >= 4 ? Diagonal : Straight);
+                        if (dist[n] >= 0 && dist[n] <= d) continue;
                         dist[n] = d;
-                        buckets[d % buckets.Length].Add(n);
+                        int nb = d % Buckets;
+                        _bucket[nb][_bucketCount[nb]++] = n;
                         pending++;
                     }
                 }
-                bucket.Clear();
+                _bucketCount[b] = 0;
             }
             return dist;
         }
