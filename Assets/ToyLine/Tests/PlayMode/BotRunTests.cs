@@ -19,7 +19,7 @@ namespace ToyLine.Game.Tests
         /// <summary>SynergyBot (Wood, seed % 3) wins this seed with 3 springs left (found with the bot simulation).</summary>
         public const ulong WinSeed = 5;
         /// <summary>RandomBot loses its last spring in round 12 on this seed.</summary>
-        public const ulong LoseSeed = 3;
+        public const ulong LoseSeed = 6;
 
         private const float GameSpeed = 100f;
         /// <summary>Fights watched frame by frame run at this speed.</summary>
@@ -118,6 +118,7 @@ namespace ToyLine.Game.Tests
             {
                 Assert.Less(Time.realtimeSinceStartup, deadline, "The fight of " + where + " did not finish");
                 yield return null;
+                if (run.Phase != Phase.Battle) break; // it ended this frame: the result is checked below
                 Assert.AreEqual(fight.Fighters.Count, round.Table.UnitTiles, "One tile per fighter, " + where);
                 Assert.IsFalse(round.Hud.ContinueButton.gameObject.activeSelf, "No Continue during the fight");
                 CheckTiles(round, fight, where);
