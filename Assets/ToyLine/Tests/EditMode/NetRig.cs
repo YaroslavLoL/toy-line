@@ -7,8 +7,8 @@ namespace ToyLine.Core.Tests
 {
     /// <summary>
     /// A host and its clients on a <see cref="LoopbackNetwork"/>, on a virtual clock: the network tests drive whole
-    /// online games with it. Host ticks every 50 ms in Build, like the game; bots (optional) play every seat and vote
-    /// Continue about two seconds into each battle.
+    /// online games with it. Host ticks every 50 ms in Build and in the fight, like the game; bots (optional) play every
+    /// seat (their heroes on autopilot) and vote Continue about two seconds after each fight ends.
     /// </summary>
     public sealed class NetRig
     {
@@ -27,6 +27,7 @@ namespace ToyLine.Core.Tests
         public readonly Dictionary<NetClient, ITransport> Ends = new Dictionary<NetClient, ITransport>();
         public readonly BalanceConfig Config;
         public readonly PartCatalog Catalog;
+        public readonly Rules Rules;
 
         private readonly Dictionary<object, BotDriver> _bots = new Dictionary<object, BotDriver>();
         private readonly Dictionary<object, Voter> _voters = new Dictionary<object, Voter>();
@@ -64,6 +65,7 @@ namespace ToyLine.Core.Tests
         {
             Config = cfg ?? TestData.Config;
             Catalog = TestData.Catalog;
+            Rules = TestData.RulesWith(Config);
             Network = network;
             SecondNetwork = second;
             if (second != null)
@@ -77,7 +79,7 @@ namespace ToyLine.Core.Tests
                 HostAddress = "host";
             }
             else HostEnd = new TcpTransport(0);
-            Host = new NetHost(HostEnd, Config, Catalog, DataHash, Probe, "Host");
+            Host = new NetHost(HostEnd, Rules, DataHash, Probe, "Host");
             if (network == null) HostAddress = "127.0.0.1:" + ((TcpTransport)HostEnd).LocalPort;
             _rng = new Rng(Rng.Derive(seed, 77));
             StepMs = 10;
@@ -87,7 +89,7 @@ namespace ToyLine.Core.Tests
         public long Now { get; private set; }
         public int StepMs { get; set; }
 
-        /// <summary>Bots vote Continue this long (±500 ms) after their battle starts; 0 = they never vote.</summary>
+        /// <summary>Bots vote Continue this long (±500 ms) after their fight ends; 0 = they never vote.</summary>
         public int VoteAfterMs { get; set; }
 
         /// <summary>Called after every step of the clock.</summary>
@@ -97,7 +99,7 @@ namespace ToyLine.Core.Tests
         {
             var network = SecondNetwork != null && Clients.Count % 2 == 1 ? SecondNetwork : Network;
             ITransport end = network != null ? (ITransport)network.CreateEnd(name) : new TcpTransport();
-            var client = new NetClient(end, Config, Catalog, dataHash, probe, name);
+            var client = new NetClient(end, Rules, dataHash, probe, name);
             client.Connect(HostAddress);
             Clients.Add(client);
             Ends[client] = end;
@@ -180,9 +182,9 @@ namespace ToyLine.Core.Tests
             }
             Now += StepMs;
             Host.Update(Now);
-            if (Host.State == HostState.Running && Host.Run.Phase == Phase.Build)
+            if (Host.State == HostState.Running && Ticking(Host.Run.Phase))
             {
-                while (Now - _lastTick >= TickMs && Host.Run.Phase == Phase.Build)
+                while (Now - _lastTick >= TickMs && Ticking(Host.Run.Phase))
                 {
                     _lastTick += TickMs;
                     Host.Tick();
@@ -192,6 +194,11 @@ namespace ToyLine.Core.Tests
             foreach (var c in Clients) c.Update(Now);
             if (VoteAfterMs > 0) Votes();
             if (Stepped != null) Stepped();
+        }
+
+        private static bool Ticking(Phase phase)
+        {
+            return phase == Phase.Build || phase == Phase.Battle;
         }
 
         public void Run(int ms)
@@ -236,7 +243,7 @@ namespace ToyLine.Core.Tests
         /// <summary>Plays until the host's run is over, then a second more so every client has it all.</summary>
         public void PlayToEnd()
         {
-            RunUntil(() => Host.Run.IsOver, (long)Config.Rounds * 120000);
+            RunUntil(() => Host.Run.IsOver, (long)Config.Rounds * 200000);
             Run(1000);
         }
 
@@ -254,7 +261,7 @@ namespace ToyLine.Core.Tests
         {
             Voter v;
             if (!_voters.TryGetValue(who, out v)) _voters[who] = v = new Voter();
-            if (run.Phase != Phase.Battle) return;
+            if (run.Phase != Phase.Result) return;
             if (v.Round != run.Round)
             {
                 v.Round = run.Round;
@@ -275,15 +282,15 @@ namespace ToyLine.Core.Tests
         public ulong ReplayHashAt(RunPoint point)
         {
             var r = Host.Run;
-            var log = r.Log.Where(l => l.Round < point.Round || (l.Round == point.Round && (point.Phase != Phase.Build || l.Tick < point.BuildTick))).ToList();
-            return RunSession.Replay(r.Seed, r.PlayerCount, Config, Catalog, log, point).StateHash();
+            var log = r.Log.Where(l => l.Round < point.Round || (l.Round == point.Round && (l.Phase < point.Phase || (l.Phase == point.Phase && l.Tick < point.Tick)))).ToList();
+            return RunSession.Replay(r.Seed, r.PlayerCount, Rules, log, point).StateHash();
         }
 
         /// <summary>The host's run rebuilt from its own log: what every client must also have.</summary>
         public ulong ReplayHash()
         {
             var r = Host.Run;
-            return RunSession.Replay(r.Seed, r.PlayerCount, Config, Catalog, r.Log, r.Point).StateHash();
+            return RunSession.Replay(r.Seed, r.PlayerCount, Rules, r.Log, r.Point).StateHash();
         }
     }
 }

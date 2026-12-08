@@ -9,7 +9,7 @@ namespace ToyLine.Core.Tests
     {
         private static RunSession New(int players = 1, ulong seed = 1, BalanceConfig cfg = null)
         {
-            return new RunSession(seed, players, cfg ?? Config, Catalog);
+            return new RunSession(seed, players, cfg == null ? TestData.Rules : RulesWith(cfg));
         }
 
         /// <summary>Puts a chosen part on the belt and grabs it with a real Grab command.</summary>
@@ -55,6 +55,18 @@ namespace ToyLine.Core.Tests
         private static void FinishBuild(RunSession s)
         {
             while (s.Phase == Phase.Build) s.Tick();
+        }
+
+        private static void FinishFight(RunSession s)
+        {
+            while (s.Phase == Phase.Battle) s.Tick();
+        }
+
+        /// <summary>Build and the fight: the run is in Result (or over) after it.</summary>
+        private static void FinishRound(RunSession s)
+        {
+            FinishBuild(s);
+            FinishFight(s);
         }
 
         // ---------------------------------------------------------------- belt
@@ -140,6 +152,8 @@ namespace ToyLine.Core.Tests
             var b = Spawned(busy, true);
             Assert.Greater(busy.Log.Count, 20);
             CollectionAssert.AreEqual(a, b);
+            FinishFight(calm);
+            FinishFight(busy);
             calm.ContinueAfterBattle();
             busy.ContinueAfterBattle();
             CollectionAssert.AreEqual(Spawned(calm, false), Spawned(busy, true));
@@ -229,13 +243,20 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void AnotherPartInTheSlotIsRejected()
+        public void AnotherPartSwapsOnYourOwnFrameButNotOnATeammates()
         {
-            var s = New(1);
+            var s = New(2);
             Put(s, 0, "hammer");
-            Hold(s, 0, "saw");
-            Rejected(s, Command.PlaceOnFrame(0, 0, 0), "slot taken");
-            Rejected(s, Command.PlaceOnFrame(0, 1, 0), "no such player");
+            Hold(s, 0, "saw", 2);
+            int held = s.Players[0].HandInstanceId;
+            Assert.IsTrue(s.Apply(Command.PlaceOnFrame(0, 0, 0)).Accepted, "swap on my own frame");
+            Assert.AreEqual("saw*2", s.Players[0].Frames[0].Tool.ToString());
+            Assert.AreEqual("hammer*1", s.Players[0].Hand.ToString(), "the old part comes to hand");
+            Assert.Greater(s.Players[0].HandInstanceId, held, "as a new part");
+
+            Put(s, 1, "wrench");
+            Rejected(s, Command.PlaceOnFrame(0, 1, 0), "slot taken");
+            Rejected(s, Command.PlaceOnFrame(0, 2, 0), "no such player");
             Rejected(s, Command.PlaceOnFrame(0, 0, 2), "no such frame");
             Rejected(s, Command.PlaceOnToy(0, 42), "no such toy");
         }
@@ -260,7 +281,7 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void PlaceOnAToyMergesStars()
+        public void PlaceOnAToyMergesStarsOrSwapsOnYourOwn()
         {
             var s = New(2);
             var toy = MakeToy(s, 0);
@@ -271,6 +292,12 @@ namespace ToyLine.Core.Tests
             Rejected(s, Command.PlaceOnToy(1, toy.ToyId), "slot taken");
             Hold(s, 0, "saw");
             Rejected(s, Command.PlaceOnToy(0, toy.ToyId), "too many stars");
+
+            Assert.IsTrue(s.Apply(Command.Scrap(0)).Accepted);
+            Hold(s, 0, "hammer");
+            Assert.IsTrue(s.Apply(Command.PlaceOnToy(0, toy.ToyId)).Accepted, "swap on my own toy");
+            Assert.AreEqual("hammer*1", toy.Parts.Tool.ToString());
+            Assert.AreEqual("saw*3", s.Players[0].Hand.ToString(), "the old part comes to hand with its stars");
         }
 
         [Test]
@@ -286,19 +313,38 @@ namespace ToyLine.Core.Tests
         // ---------------------------------------------------------------- toys
 
         [Test]
-        public void FullFrameBecomesAToyInTheFirstFreeCell()
+        public void FullFrameBecomesAToy()
         {
             var s = New(1);
             var a = MakeToy(s, 0);
             Assert.AreEqual(1, a.ToyId);
-            Assert.AreEqual(5, a.X);
-            Assert.AreEqual(0, a.Y);
+            Assert.AreEqual(0, a.Owner);
             Assert.IsTrue(s.Players[0].Frames[0].IsEmpty);
             var b = MakeToy(s, 0, frame: 1);
             Assert.AreEqual(2, b.ToyId);
-            Assert.AreEqual(5, b.X);
-            Assert.AreEqual(1, b.Y);
             Assert.AreEqual("knight_helmet*1+tin_can*1+saw*1", a.Parts.ToString());
+        }
+
+        [Test]
+        public void TheOldestToyIsTheHeroAndTheRestStandInToyOrder()
+        {
+            var s = New(2);
+            Assert.IsNull(s.HeroOf(0), "no toys: the bare key is the hero");
+            var a = MakeToy(s, 0);
+            var b = MakeToy(s, 0);
+            var c = MakeToy(s, 1);
+            var d = MakeToy(s, 0);
+            Assert.AreEqual(a, s.HeroOf(0));
+            Assert.AreEqual(c, s.HeroOf(1));
+
+            var lineup = s.Lineup();
+            CollectionAssert.AreEqual(new[] { a, c, b, d }, lineup.Select(t => t.Toy).ToArray(), "heroes first, then helpers by toy id");
+            CollectionAssert.AreEqual(new[] { true, true, false, false }, lineup.Select(t => t.Hero).ToArray());
+            Assert.Greater(lineup[0].Y, lineup[1].Y, "player 0 stands at the top");
+            Assert.Greater(lineup[0].X, lineup[2].X, "the hero stands in front of its helpers");
+
+            Assert.IsTrue(s.Apply(Command.ScrapToy(0, a.ToyId)).Accepted);
+            Assert.AreEqual(b, s.HeroOf(0), "the next oldest takes over");
         }
 
         [Test]
@@ -335,8 +381,8 @@ namespace ToyLine.Core.Tests
             var s = New(1, 1, cfg);
             MakeToy(s, 0, "bear_head", "plush_belly", "hammer", 3);
             Assert.IsNull(MakeToy(s, 0, frame: 1));
-            FinishBuild(s);
-            Assert.AreEqual(Phase.Battle, s.Phase);
+            FinishRound(s);
+            Assert.AreEqual(Phase.Result, s.Phase);
             s.ContinueAfterBattle();
             Assert.AreEqual(2, s.Round);
             Assert.AreEqual(2, s.Toys.Count);
@@ -354,46 +400,33 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(0, s.Toys.Count);
         }
 
-        [Test]
-        public void MoveToyToAFreeCellOrSwapWithYourOwn()
-        {
-            var s = New(2);
-            var a = MakeToy(s, 0);
-            var b = MakeToy(s, 0);
-            var c = MakeToy(s, 1);
-            Assert.IsTrue(s.Apply(Command.MoveToy(0, a.ToyId, 0, 5)).Accepted);
-            Assert.AreEqual(0, a.X);
-            Assert.AreEqual(5, a.Y);
-            Assert.IsTrue(s.Apply(Command.MoveToy(0, a.ToyId, b.X, b.Y)).Accepted);
-            Assert.AreEqual(5, a.X);
-            Assert.AreEqual(1, a.Y);
-            Assert.AreEqual(0, b.X);
-            Assert.AreEqual(5, b.Y);
-            Rejected(s, Command.MoveToy(0, a.ToyId, c.X, c.Y), "teammate's toy");
-            Rejected(s, Command.MoveToy(1, a.ToyId, 0, 0), "not your toy");
-            Rejected(s, Command.MoveToy(0, a.ToyId, 6, 0), "outside the team half");
-            Rejected(s, Command.MoveToy(0, a.ToyId, 0, 6), "outside the team half");
-            Rejected(s, Command.MoveToy(0, a.ToyId, a.X, a.Y), "same cell");
-            Rejected(s, Command.MoveToy(0, 99, 0, 0), "no such toy");
-        }
-
         // ---------------------------------------------------------------- phases
 
         [Test]
-        public void BuildEndsAfterItsTicks()
+        public void BuildEndsAfterItsTicksAndTheFightStarts()
         {
             var s = New(1);
             Ticks(s, Config.Build.Ticks - 1);
             Assert.AreEqual(Phase.Build, s.Phase);
             Hold(s, 0, "saw");
             s.Tick();
-            Assert.AreNotEqual(Phase.Build, s.Phase);
+            Assert.AreEqual(Phase.Battle, s.Phase);
             Assert.IsTrue(s.Players[0].Hand.IsEmpty, "a part left in hand is lost");
             Assert.AreEqual(0, s.Belt.Count);
+            Assert.IsNotNull(s.Fight);
+            Assert.AreEqual(0, s.PhaseTick);
+            Assert.AreEqual(s.Lineup().Count + s.Army.Units.Count, s.Fight.Fighters.Count);
+            Assert.IsTrue(s.Fight.HeroOf(0).Hero);
+            Assert.IsFalse(s.Fight.HeroOf(0).Ai, "a player steers their own hero");
+
+            s.Tick();
+            Assert.AreEqual(1, s.PhaseTick);
+            FinishFight(s);
             Assert.AreEqual(1, s.History.Count);
             Assert.AreEqual(Config.Build.Ticks, s.History[0].BuildTicks);
-            Assert.IsNotNull(s.LastBattle);
-            Assert.AreEqual(1, s.LastBattle.Round);
+            Assert.AreEqual(s.Fight.Result.Ticks, s.History[0].BattleTicks);
+            Assert.AreEqual(1, s.History[0].Round);
+            Assert.AreEqual(0, s.PhaseTick, "no ticks in Result");
         }
 
         [Test]
@@ -407,8 +440,9 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(Phase.Build, s.Phase);
             s.Tick();
             Assert.AreEqual(Phase.Battle, s.Phase);
-            Assert.AreEqual(Config.Build.ReadyMinTicks, s.History[0].BuildTicks);
             Assert.IsTrue(s.Players.All(p => !p.Ready), "Ready resets for the next round");
+            FinishFight(s);
+            Assert.AreEqual(Config.Build.ReadyMinTicks, s.History[0].BuildTicks);
         }
 
         [Test]
@@ -422,19 +456,24 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void LostBattleCostsALifeAndThreeLosesTheRun()
+        public void LostFightCostsALifeAndThreeLoseTheRun()
         {
             var s = New(1);
             FinishBuild(s);
             Assert.AreEqual(Phase.Battle, s.Phase);
-            Assert.IsFalse(s.History[0].Won, "no toys");
+            Rejected(s, Command.SetReady(0, true), "not in Build");
+            Assert.Throws<System.InvalidOperationException>(() => s.ContinueAfterBattle());
+            FinishFight(s);
+            Assert.AreEqual(Phase.Result, s.Phase);
+            Assert.IsFalse(s.History[0].Won, "a bare key standing still");
             Assert.AreEqual(2, s.Lives);
             Rejected(s, Command.SetReady(0, true), "not in Build");
+            Rejected(s, Command.SetAutopilot(0, true), "not in Build or a fight");
             Assert.Throws<System.InvalidOperationException>(() => s.Tick());
             s.ContinueAfterBattle();
-            FinishBuild(s);
+            FinishRound(s);
             s.ContinueAfterBattle();
-            FinishBuild(s);
+            FinishRound(s);
             Assert.AreEqual(Phase.Lost, s.Phase);
             Assert.AreEqual(0, s.Lives);
             Assert.AreEqual(3, s.Round);
@@ -447,14 +486,16 @@ namespace ToyLine.Core.Tests
             var cfg = NewConfig();
             cfg.Rounds = 2;
             var s = New(1, 3, cfg);
+            Assert.IsTrue(s.Apply(Command.SetAutopilot(0, true)).Accepted);
             for (int i = 0; i < 3; i++) MakeToy(s, 0, "bear_head", "plush_belly", "hammer", 3);
-            FinishBuild(s);
+            FinishRound(s);
             Assert.IsTrue(s.History[0].Won);
             Assert.AreEqual(3, s.Lives);
-            Assert.AreEqual(Phase.Battle, s.Phase);
+            Assert.AreEqual(Phase.Result, s.Phase);
             s.ContinueAfterBattle();
             Assert.AreEqual(3, s.Toys.Count, "toys stay between rounds");
-            FinishBuild(s);
+            Assert.IsNull(s.Fight);
+            FinishRound(s);
             Assert.AreEqual(Phase.Won, s.Phase);
             Assert.AreEqual(3 * 9, s.History[1].ToyStars);
         }
@@ -465,13 +506,13 @@ namespace ToyLine.Core.Tests
             var cfg = NewConfig();
             cfg.Rounds = 1;
             var s = New(1, 3, cfg);
-            FinishBuild(s);
+            FinishRound(s);
             Assert.AreEqual(Phase.Lost, s.Phase);
             Assert.AreEqual(2, s.Lives);
         }
 
         [Test]
-        public void TheLogHoldsAcceptedCommandsWithTheirTicks()
+        public void TheLogHoldsAcceptedCommandsWithTheirPhaseAndTick()
         {
             var s = New(1);
             Ticks(s, 5);
@@ -484,7 +525,64 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(CommandType.Grab, s.Log[0].Command.Type);
             Assert.AreEqual(5, s.Log[0].Tick);
             Assert.AreEqual(1, s.Log[0].Round);
+            Assert.AreEqual(Phase.Build, s.Log[0].Phase);
             Assert.AreEqual(6, s.Log[1].Tick);
+
+            FinishBuild(s);
+            Ticks(s, 3);
+            Assert.IsTrue(s.Apply(Command.Steer(0, new Intent { MoveX = 1000, Attack = true })).Accepted);
+            var last = s.Log[s.Log.Count - 1];
+            Assert.AreEqual(Phase.Battle, last.Phase);
+            Assert.AreEqual(3, last.Tick, "the fight's own tick");
+        }
+
+        // ---------------------------------------------------------------- the fight
+
+        [Test]
+        public void IntentsSteerTheHeroOnlyInAFight()
+        {
+            var s = New(2);
+            var go = new Intent { MoveX = 1000, AimX = 9000, AimY = 4500, Attack = true };
+            Rejected(s, Command.Steer(0, go), "not in a fight");
+            FinishBuild(s);
+            Assert.AreEqual(Intent.Idle, s.IntentOf(0));
+            Assert.IsTrue(s.Apply(Command.Steer(0, go)).Accepted);
+            Assert.AreEqual(go, s.IntentOf(0));
+            Assert.AreEqual(Intent.Idle, s.IntentOf(1), "one intent per player");
+            Rejected(s, Command.Steer(0, go), "unchanged");
+            Rejected(s, new Command { Type = CommandType.Intent, Player = 0 }, "no intent");
+
+            int x = s.Fight.HeroOf(0).X;
+            Ticks(s, Config.Arena.CountdownTicks + 10);
+            Assert.Greater(s.Fight.HeroOf(0).X, x, "the hero walks where it is steered");
+            Assert.AreEqual(x, Formation.Lineup(Config.Arena, 2, new Toy[0])[0].X, "it started at its spot");
+
+            FinishFight(s);
+            if (s.IsOver) return;
+            s.ContinueAfterBattle();
+            Assert.AreEqual(Intent.Idle, s.IntentOf(0), "a new fight starts idle");
+        }
+
+        [Test]
+        public void AutopilotHandsTheHeroToTheAiAndBack()
+        {
+            var s = New(2);
+            Assert.IsTrue(s.Apply(Command.SetAutopilot(1, true)).Accepted, "asked for in Build");
+            Rejected(s, Command.SetAutopilot(1, true), "unchanged");
+            FinishBuild(s);
+            Assert.IsFalse(s.Fight.HeroOf(0).Ai);
+            Assert.IsTrue(s.Fight.HeroOf(1).Ai, "on from the start of the fight");
+            Assert.IsTrue(s.Apply(Command.SetAutopilot(0, true)).Accepted, "or during it");
+            Assert.IsTrue(s.Fight.HeroOf(0).Ai);
+            Assert.IsTrue(s.Apply(Command.SetAutopilot(1, false)).Accepted);
+            Assert.IsFalse(s.Fight.HeroOf(1).Ai, "and back");
+            Assert.IsTrue(s.Players[0].Autopilot);
+            FinishFight(s);
+            if (s.IsOver) return;
+            s.ContinueAfterBattle();
+            FinishBuild(s);
+            Assert.IsTrue(s.Fight.HeroOf(0).Ai, "autopilot stays on for the next fight");
+            Assert.IsFalse(s.Fight.HeroOf(1).Ai);
         }
 
         [Test]
@@ -493,7 +591,8 @@ namespace ToyLine.Core.Tests
             var commands = new[]
             {
                 Command.Grab(1, 17), Command.PlaceOnFrame(0, 1, 1), Command.PlaceOnToy(2, 5), Command.Scrap(3),
-                Command.ScrapToy(0, 4), Command.MoveToy(1, 3, 2, 4), Command.SetReady(0, true),
+                Command.ScrapToy(0, 4), Command.SetReady(0, true), Command.SetAutopilot(2, true), Command.Leave(1),
+                Command.Steer(3, new Intent { MoveX = -600, MoveY = 800, AimX = 12000, AimY = 300, Attack = true, Dash = true, Wind = true }),
             };
             foreach (var c in commands)
             {
@@ -503,6 +602,27 @@ namespace ToyLine.Core.Tests
         }
 
         // ---------------------------------------------------------------- replay
+
+        /// <summary>Random steering in a fight (now and then; some of it unchanged and so rejected).</summary>
+        private static void ChaosFight(RunSession s, ref Rng rng)
+        {
+            for (int player = 0; player < s.PlayerCount; player++)
+            {
+                if (!rng.Percent(10)) continue;
+                if (rng.Percent(3))
+                {
+                    s.Apply(Command.SetAutopilot(player, !s.Players[player].Autopilot));
+                    continue;
+                }
+                var intent = new Intent
+                {
+                    MoveX = rng.Range(-1000, 1001), MoveY = rng.Range(-1000, 1001),
+                    AimX = rng.Range(0, Config.Arena.Width), AimY = rng.Range(0, Config.Arena.Depth),
+                    Attack = rng.Percent(70), Dash = rng.Percent(5), Wind = rng.Percent(20),
+                };
+                s.Apply(Command.Steer(player, rng.Percent(10) ? s.IntentOf(player) : intent));
+            }
+        }
 
         /// <summary>A player who does random things, many of them pointless or invalid.</summary>
         private static void Chaos(RunSession s, ref Rng rng)
@@ -516,10 +636,9 @@ namespace ToyLine.Core.Tests
                 {
                     s.Apply(Command.SetReady(player, !p.Ready));
                 }
-                else if (roll < 8 && s.Toys.Count > 0)
+                else if (roll < 5)
                 {
-                    var toy = s.Toys[rng.Range(0, s.Toys.Count)];
-                    s.Apply(Command.MoveToy(player, toy.ToyId, rng.Range(0, 7), rng.Range(0, 6)));
+                    s.Apply(Command.SetAutopilot(player, !p.Autopilot));
                 }
                 else if (roll < 9 && s.Toys.Count > 0)
                 {
@@ -547,39 +666,44 @@ namespace ToyLine.Core.Tests
         [Test]
         public void ReplayOfOneHundredRandomRunsGivesTheSameState()
         {
-            int toys = 0;
+            int toys = 0, fights = 0;
             for (ulong seed = 1; seed <= 100; seed++)
             {
                 var rng = new Rng(seed * 7919);
                 int players = rng.Range(1, 5);
                 var s = New(players, seed);
                 // Half the runs stop somewhere in the middle, the rest run to the end.
-                int stopAfter = seed % 2 == 0 ? rng.Range(1, 3000) : int.MaxValue;
+                int stopAfter = seed % 2 == 0 ? rng.Range(1, 6000) : int.MaxValue;
                 int steps = 0;
                 while (!s.IsOver && steps++ < stopAfter)
                 {
-                    if (s.Phase == Phase.Battle)
+                    if (s.Phase == Phase.Result)
                     {
                         s.ContinueAfterBattle();
                         continue;
                     }
-                    Chaos(s, ref rng);
+                    if (s.Phase == Phase.Battle) ChaosFight(s, ref rng);
+                    else Chaos(s, ref rng);
                     s.Tick();
                 }
                 toys += s.Toys.Count;
-                var replay = RunSession.Replay(seed, players, Config, Catalog, s.Log, s.Point);
+                fights += s.Log.Count(l => l.Phase == Phase.Battle);
+                var replay = RunSession.Replay(seed, players, TestData.Rules, s.Log, s.Point);
                 Assert.AreEqual(s.Point, replay.Point, "seed " + seed);
                 Assert.AreEqual(s.StateHash(), replay.StateHash(), "seed " + seed);
                 Assert.AreEqual(s.Log.Count, replay.Log.Count);
             }
             Assert.Greater(toys, 50, "random play should build some toys");
+            Assert.Greater(fights, 100, "and steer in fights");
         }
 
         [Test]
         public void ReplayRejectsALogThatDoesNotFit()
         {
-            var log = new List<LoggedCommand> { new LoggedCommand { Round = 1, Tick = 3, Command = Command.Scrap(0) } };
-            Assert.Throws<System.InvalidOperationException>(() => RunSession.Replay(1, 1, Config, Catalog, log));
+            var log = new List<LoggedCommand> { new LoggedCommand { Round = 1, Phase = Phase.Build, Tick = 3, Command = Command.Scrap(0) } };
+            Assert.Throws<System.InvalidOperationException>(() => RunSession.Replay(1, 1, TestData.Rules, log));
+            log = new List<LoggedCommand> { new LoggedCommand { Round = 1, Phase = Phase.Battle, Tick = 0, Command = Command.Steer(0, Intent.Idle) } };
+            Assert.Throws<System.InvalidOperationException>(() => RunSession.Replay(1, 1, TestData.Rules, log), "an idle intent is unchanged");
         }
 
         [Test]

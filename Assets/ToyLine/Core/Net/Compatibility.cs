@@ -108,10 +108,14 @@ namespace ToyLine.Core.Net
         public const ulong Seed = 1;
         public const int Players = 2;
 
-        /// <summary>Two SynergyBots play seed 1 to the end; hash of the final state, the command log and every battle.</summary>
-        public static ulong Compute(BalanceConfig config, PartCatalog catalog)
+        /// <summary>
+        /// Two SynergyBots play seed 1 to the end, player 0's hero steered by <see cref="ScriptedPilot"/> and player 1's by
+        /// the AI; hash of the final state, the command log and every fight.
+        /// </summary>
+        public static ulong Compute(Rules rules)
         {
-            var run = BotRunner.Play(Seed, BotRunner.Team("synergy", Players, Seed), Seed, config, catalog);
+            int rejected;
+            var run = BotRunner.Play(Seed, BotRunner.Team("synergy", Players, Seed), Seed, rules, out rejected, new[] { true, false });
             ulong h = Fnv.Add(Fnv.Offset, run.StateHash());
             h = Fnv.Add(h, (ulong)run.Log.Count);
             foreach (var r in run.History) h = Fnv.Add(h, r.Checksum);

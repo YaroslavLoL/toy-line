@@ -184,7 +184,7 @@ namespace ToyLine.Core.Tests
         // ---------------------------------------------------------------- votes
 
         [Test]
-        public void Votes_ContinueWhenEveryoneVotedAndFastWhenEveryoneWantsIt()
+        public void Votes_ContinueWhenEveryoneVoted()
         {
             var rig = NetRig.Lobby(3, Lan);
             rig.VoteAfterMs = 0;
@@ -192,39 +192,40 @@ namespace ToyLine.Core.Tests
             rig.RunUntil(() => rig.Clients.All(c => c.Run.Phase == Phase.Battle), 60000);
             var a = rig.Clients[0];
             var b = rig.Clients[1];
+            a.Vote(VoteKind.Continue, true);
+            rig.Run(500);
+            Assert.IsNull(b.Votes, "no votes during the fight");
 
+            rig.RunUntil(() => rig.Clients.All(c => c.Run.Phase == Phase.Result), FightMs(rig) + 1000);
+            Assert.AreEqual(3, b.Votes.Voters);
             a.Vote(VoteKind.Continue, true);
             rig.Host.Vote(VoteKind.Continue, true);
-            a.Vote(VoteKind.Fast, true);
-            b.Vote(VoteKind.Fast, true);
             rig.Run(500);
-            Assert.AreEqual(Phase.Battle, rig.Host.Run.Phase, "B has not voted");
+            Assert.AreEqual(Phase.Result, rig.Host.Run.Phase, "B has not voted");
             Assert.AreEqual(new[] { 0, 1 }, b.Votes.Continue.ToArray());
-            Assert.AreEqual(3, b.Votes.Voters);
-            Assert.IsFalse(rig.Host.Fast);
-            rig.Host.Vote(VoteKind.Fast, true);
-            rig.Run(500);
-            Assert.IsTrue(rig.Host.Fast);
-            Assert.AreEqual(3, a.Votes.Fast.Count);
 
             b.Vote(VoteKind.Continue, true);
             rig.Run(500);
             Assert.AreEqual(2, rig.Host.Run.Round);
             Assert.AreEqual(Phase.Build, rig.Host.Run.Phase);
             Assert.IsTrue(rig.Clients.All(c => c.Run.Round == 2 && c.Run.Phase == Phase.Build && c.Votes == null));
-            Assert.IsFalse(rig.Host.Fast, "votes are per battle");
+        }
+
+        /// <summary>The longest a fight can take (its time limit counts the countdown).</summary>
+        private static long FightMs(NetRig rig)
+        {
+            return (long)rig.Config.Arena.MaxTicks * 1000 / rig.Config.TicksPerSecond;
         }
 
         [Test]
-        public void Votes_TheHostMovesOnAfterTheBattlePlusGraceTime()
+        public void Votes_TheHostMovesOnAfterTheFightPlusGraceTime()
         {
             var rig = NetRig.Lobby(2, Lan);
             rig.VoteAfterMs = 0;
             rig.Start(12);
-            rig.RunUntil(() => rig.Host.Run.Phase == Phase.Battle, 60000);
-            long battleMs = (long)rig.Host.Run.LastBattle.Result.Ticks * 1000 / rig.Config.TicksPerSecond;
-            long due = rig.Now + battleMs + NetTiming.ContinueGraceMs;
-            rig.RunUntil(() => rig.Host.Run.Phase != Phase.Battle, battleMs + NetTiming.ContinueGraceMs + 1000);
+            rig.RunUntil(() => rig.Host.Run.Phase == Phase.Result, 60000 + FightMs(rig));
+            long due = rig.Now + NetTiming.ContinueGraceMs;
+            rig.RunUntil(() => rig.Host.Run.Phase != Phase.Result, NetTiming.ContinueGraceMs + 1000);
             Assert.That(rig.Now, Is.InRange(due, due + rig.StepMs));
             Assert.That(rig.Host.Log.Any(l => l.StartsWith("continue round 1 after grace time")));
         }
@@ -264,15 +265,15 @@ namespace ToyLine.Core.Tests
             raw.Send(new LobbyReady { Ready = true });
             rig.Run(500);
             rig.Start(31);
-            rig.RunUntil(() => rig.Host.Run.Phase == Phase.Battle, 60000);
-            raw.Send(new Checksum { Round = 1, Battle = rig.Host.Run.LastBattle.Result.Checksum, State = rig.Host.Run.StateHash() });
+            rig.RunUntil(() => rig.Host.Run.Phase == Phase.Result, 60000 + FightMs(rig));
+            raw.Send(new Checksum { Round = 1, Battle = rig.Host.Run.Fight.Result.Checksum, State = rig.Host.Run.StateHash() });
             rig.Run(500);
             Assert.AreEqual(0, rig.Host.Desyncs, "a matching checksum is fine");
             raw.Send(new Checksum { Round = 1, Battle = 1, State = 2 });
             rig.Run(500);
             Assert.AreEqual(1, rig.Host.Desyncs);
             var snap = raw.Received.OfType<Snapshot>().Single();
-            Assert.AreEqual(rig.Host.Run.StateHash(), RunSession.FromSnapshot(snap.State, rig.Config, rig.Catalog).StateHash());
+            Assert.AreEqual(rig.Host.Run.StateHash(), RunSession.FromSnapshot(snap.State, rig.Rules).StateHash());
         }
 
         [Test]
@@ -289,7 +290,7 @@ namespace ToyLine.Core.Tests
             // A command and a resync request land between two ticks: the snapshot must not contain the command
             // before the step that carries it.
             raw.Send(new Cmd { Seq = 1, Command = Command.Grab(2, rig.Host.Run.Belt[0].InstanceId) });
-            raw.Send(new ResyncRequest { Round = 1, BuildTick = 0 });
+            raw.Send(new ResyncRequest { Round = 1, Phase = Phase.Build, Tick = 0 });
             rig.Run(100);
             var messages = raw.Received.Where(m => m is Step || m is Snapshot).ToList();
             int snapAt = messages.FindIndex(m => m is Snapshot);
@@ -297,8 +298,8 @@ namespace ToyLine.Core.Tests
             var before = (Step)messages[snapAt - 1];
             Assert.IsNotNull(before.Commands, "the step before the snapshot carries the grab");
             Assert.AreEqual(CommandType.Grab, before.Commands.Single().Type);
-            var restored = RunSession.FromSnapshot(((Snapshot)messages[snapAt]).State, rig.Config, rig.Catalog);
-            Assert.AreEqual(before.BuildTick + 1, restored.BuildTick);
+            var restored = RunSession.FromSnapshot(((Snapshot)messages[snapAt]).State, rig.Rules);
+            Assert.AreEqual(before.Tick + 1, restored.BuildTick);
             Assert.AreEqual(before.HashAfter ?? restored.StateHash(), restored.StateHash());
         }
 
@@ -336,18 +337,36 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void Leave_InBattle_TheLeaveGoesInAtTheNextBuildAndVotesDoNotWaitForThem()
+        public void Leave_InAFight_TheAiTakesTheHeroAtOnce()
         {
             var rig = NetRig.Lobby(3, Lan);
             rig.VoteAfterMs = 0;
             rig.Start(61);
-            rig.RunUntil(() => rig.Clients.All(c => c.Run.Phase == Phase.Battle), 60000);
+            rig.RunUntil(() => rig.Clients.All(c => c.Run.Phase == Phase.Battle && c.Run.Fight.Tick > 0), 60000);
+            var leaver = rig.Clients[1];
+            int player = leaver.Player;
+            leaver.Leave();
+            rig.Run(500);
+            Assert.AreEqual(Phase.Battle, rig.Host.Run.Phase);
+            Assert.IsTrue(rig.Host.Run.Players[player].Left, "applied in the fight");
+            Assert.IsTrue(rig.Clients[0].Run.Players[player].Left);
+            Assert.IsTrue(rig.Host.Run.Fight.HeroOf(player).Ai, "the AI took the hero");
+            AssertSameRun(rig);
+        }
+
+        [Test]
+        public void Leave_InTheResult_TheLeaveGoesInAtTheNextBuildAndVotesDoNotWaitForThem()
+        {
+            var rig = NetRig.Lobby(3, Lan);
+            rig.VoteAfterMs = 0;
+            rig.Start(62);
+            rig.RunUntil(() => rig.Clients.All(c => c.Run.Phase == Phase.Result), 60000 + FightMs(rig));
             var leaver = rig.Clients[1];
             int player = leaver.Player;
             rig.Host.Vote(VoteKind.Continue, true);
             rig.Clients[0].Vote(VoteKind.Continue, true);
             rig.Run(500);
-            Assert.AreEqual(Phase.Battle, rig.Host.Run.Phase);
+            Assert.AreEqual(Phase.Result, rig.Host.Run.Phase);
 
             leaver.Leave();
             rig.Run(500);
@@ -413,7 +432,7 @@ namespace ToyLine.Core.Tests
         {
             var rig = new NetRig(Lan);
             var end = rig.Network.CreateEnd("lost");
-            var c = new NetClient(end, rig.Config, rig.Catalog, NetRig.DataHash, NetRig.Probe, "Lost");
+            var c = new NetClient(end, rig.Rules, NetRig.DataHash, NetRig.Probe, "Lost");
             c.Connect("nowhere");
             for (int t = 10; t < 2000; t += 10) c.Update(t);
             Assert.AreEqual(ClientState.Failed, c.State);

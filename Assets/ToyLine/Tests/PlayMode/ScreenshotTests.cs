@@ -11,7 +11,7 @@ using UnityEngine.TestTools;
 namespace ToyLine.Game.Tests
 {
     /// <summary>
-    /// M0-T9 <c>ScreenshotTour</c>: menu, Build, battle and the end of a run, captured at 1920×1080 and 1280×800 into
+    /// M0-T9 <c>ScreenshotTour</c>: menu, Build, the live fight and the end of a run, captured at 1920×1080 and 1280×800 into
     /// <c>Build/Screens/</c> (not committed). The UI renders through the main camera (Screen Space – Camera), so a
     /// RenderTexture on the camera captures any resolution in batchmode. M1-T7 <c>ScreenshotTourOnline</c>: a lobby of
     /// 4 hosted over TCP on this machine, and a round with 4 benches and the others' cursors.
@@ -57,30 +57,28 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 0f;
             yield return CaptureAll("2-build");
 
-            // Battle, part way through.
+            // The fight, a few seconds after the countdown.
             _router.GameSpeed = 20f;
             _router.Round.Hud.ReadyButton.onClick.Invoke();
             float deadline = Time.realtimeSinceStartup + 20f;
             while (run.Phase == Phase.Build && Time.realtimeSinceStartup < deadline) yield return null;
-            _router.GameSpeed = 1f;
-            var replay = _router.Round.Replay;
-            while (replay != null && replay.Tick < replay.Result.Ticks * 2 / 5 && Time.realtimeSinceStartup < deadline + 30f) yield return null;
+            Assert.AreEqual(Phase.Battle, run.Phase);
+            var fight = run.Fight;
+            int shot = run.Config.Arena.CountdownTicks + 4 * run.Config.TicksPerSecond;
+            _router.GameSpeed = 2f;
+            while (!fight.IsOver && fight.Tick < shot && Time.realtimeSinceStartup < deadline + 30f) yield return null;
             _router.GameSpeed = 0f;
+            yield return null; // the tiles catch up with the last tick
             yield return CaptureAll("3-battle");
 
             // The end: let the run lose its springs.
             _router.GameSpeed = 20f;
-            _router.Round.FinishBattle();
             // A real-time limit, not a frame count: how many frames a run takes depends on the frame rate.
-            float giveUp = Time.realtimeSinceStartup + 90f;
+            float giveUp = Time.realtimeSinceStartup + 120f;
             while (_router.Active != _router.End && Time.realtimeSinceStartup < giveUp)
             {
                 if (run.Phase == Phase.Build && !run.Players[0].Ready) _router.Round.Hud.ReadyButton.onClick.Invoke();
-                else if (run.Phase != Phase.Build && _router.Round.Replay != null && _router.Round.Replay.Report == run.LastBattle)
-                {
-                    _router.Round.FinishBattle();
-                    _router.Round.Hud.ContinueButton.onClick.Invoke();
-                }
+                else if (run.Phase == Phase.Result || _router.Round.Holds) _router.Round.Hud.ContinueButton.onClick.Invoke();
                 yield return null;
             }
             Assert.AreSame(_router.End, _router.Active);
@@ -106,7 +104,7 @@ namespace ToyLine.Game.Tests
                 {
                     var end = new TcpTransport();
                     ends.Add(end);
-                    var c = new NetClient(end, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), "");
+                    var c = new NetClient(end, data.Rules, GameVersion.DataHash(data), GameVersion.Probe(data), "");
                     c.Connect("127.0.0.1:" + port);
                     pump.Each += (dt, now) => c.Update(now);
                     clients.Add(c);

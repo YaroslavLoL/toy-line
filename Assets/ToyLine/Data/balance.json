@@ -25,11 +25,6 @@
     { "fromRound": 7, "value": 5 },
     { "fromRound": 10, "value": 6 }
   ],
-  "board": {
-    "columns": 12,
-    "rows": 6,
-    "teamColumns": 6
-  },
   "arena": {
     "width": 16000,
     "depth": 9000,
@@ -61,6 +56,8 @@
     "selfWindHpPercent": 25,
     "countdownTicks": 60,
     "maxTicks": 1800,
+    "overtimeTicks": 1260,
+    "overtimeRampPercent": 20,
     "rangedStopPercent": 80,
     "jackRingRadius": 1200,
     "jackRingTicks": 20,
@@ -70,29 +67,27 @@
   "hero": {
     "hpPercent": 200,
     "speedPercent": 125,
-    "bare": { "hp": 60, "armor": 0, "moveTicks": 8, "damage": 4, "range": 1, "interval": 16 }
+    "bare": { "hp": 84, "armor": 0, "moveTicks": 8, "damage": 4, "range": 1, "interval": 16 }
   },
   "battle": {
-    "maxTicks": 1200,
     "retargetTicks": 20,
     "regenTicks": 20,
-    "guardRadius": 2,
-    "auraRadius": 2,
     "auraIntervalPercent": 80,
     "minInterval": 2
   },
   "synergy": {
     "thresholds": [2, 4, 6],
-    "tinArmor": [1, 2, 4],
-    "plushRegen": [2, 3, 5],
-    "woodIntervalPercent": [10, 15, 20],
+    "tinArmor": [1, 2, 2],
+    "plushRegen": [2, 4, 6],
+    "woodIntervalPercent": [15, 20, 30],
     "fullSetHpPercent": 20
   },
   "army": {
-    "budgetBase": 8,
-    "budgetPerRound": 4,
+    "budgetBase": 10,
+    "budgetPerRound": 5,
     "playerScalePercent": [100, 210, 320, 430],
-    "bossScalePercent": [100, 125, 150, 175],
+    "bossScalePercent": [100, 150, 200, 250],
+    "toyCapPercent": 150,
     "secondFamilyChancePercent": 50,
     "primaryPercent": 70,
     "secondaryPercent": 20
@@ -103,7 +98,7 @@
       "name": "Jack-in-the-Box",
       "round": 6,
       "behavior": "Brawler",
-      "hp": 1700,
+      "hp": 2380,
       "armor": 2,
       "damage": 30,
       "range": 1,
@@ -118,13 +113,13 @@
       "name": "Tin General",
       "round": 12,
       "behavior": "Brawler",
-      "hp": 2200,
+      "hp": 3080,
       "armor": 3,
       "damage": 20,
       "range": 3,
       "interval": 16,
       "moveTicks": 16,
-      "escortBudgetPercent": 60,
+      "escortBudgetPercent": 70,
       "jumpEveryTicks": 0,
       "armyIntervalPercent": 80
     }

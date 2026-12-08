@@ -49,7 +49,7 @@ namespace ToyLine.Game.Tests
 
         private NetClient HeadlessClient(string name)
         {
-            var c = new NetClient(_net.CreateEnd(name), Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), name);
+            var c = new NetClient(_net.CreateEnd(name), Data.Rules, GameVersion.DataHash(Data), GameVersion.Probe(Data), name);
             c.Connect("host");
             _pump.Each += (dt, now) => c.Update(now);
             return c;
@@ -58,7 +58,7 @@ namespace ToyLine.Game.Tests
         /// <summary>A headless host ticked 20 times a second of game time, like the game's own host.</summary>
         private NetHost HeadlessHost()
         {
-            var host = new NetHost(_net.CreateEnd("host"), Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), "Bot Host");
+            var host = new NetHost(_net.CreateEnd("host"), Data.Rules, GameVersion.DataHash(Data), GameVersion.Probe(Data), "Bot Host");
             var clock = new GameClock(() => host.Run, host.Tick, Data.Balance.TicksPerSecond);
             _pump.Each += (dt, now) =>
             {
@@ -89,7 +89,7 @@ namespace ToyLine.Game.Tests
             int voted = 0;
             _pump.Each += (dt, now) =>
             {
-                if (c.State != ClientState.Running || c.Run.Phase != Phase.Battle || voted == c.Run.Round) return;
+                if (c.State != ClientState.Running || c.Run.Phase != Phase.Result || voted == c.Run.Round) return;
                 voted = c.Run.Round;
                 c.Vote(VoteKind.Continue, true);
             };
@@ -164,9 +164,9 @@ namespace ToyLine.Game.Tests
             float deadline = Time.realtimeSinceStartup + 240f;
             while (!(session.Run.IsOver && _router.Active == _router.End))
             {
-                // The host's player watches each battle to its end at once, then votes Continue (the bots already have).
-                if (Round.Replay != null && !Round.Replay.IsDone) Round.FinishBattle();
-                if (Round.Replay != null && Round.Replay.IsDone && Round.Hud.ContinueButton.IsVisible() && !session.VotedContinue)
+                // The host's player watches each fight to its end, then votes Continue (the bots too).
+                var phase = session.Run.Phase;
+                if ((phase == Phase.Result || Round.Holds) && Round.Hud.ContinueButton.IsVisible() && !session.VotedContinue)
                     Round.Hud.ContinueButton.onClick.Invoke();
                 if (Time.realtimeSinceStartup > deadline) Assert.Fail("The run did not end in time (round " + session.Run.Round + ")");
                 yield return null;
@@ -176,7 +176,7 @@ namespace ToyLine.Game.Tests
 
             ulong hash = session.Run.StateHash();
             var r = session.Run;
-            Assert.AreEqual(RunSession.Replay(r.Seed, r.PlayerCount, Data.Balance, Data.Catalog, r.Log).StateHash(), hash);
+            Assert.AreEqual(RunSession.Replay(r.Seed, r.PlayerCount, Data.Rules, r.Log).StateHash(), hash);
             foreach (var c in clients)
             {
                 Assert.AreEqual(hash, c.Run.StateHash(), "player " + c.Player);
@@ -185,6 +185,7 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(0, session.Net.Desyncs);
             Assert.AreEqual(players, r.PlayerCount);
             Assert.That(r.Log.Select(l => l.Command.Player).Distinct().Count(), Is.EqualTo(players), "everyone played");
+            Assert.IsTrue(r.Players.All(p => p.Autopilot), "every hero on autopilot (the screen's and the bots')");
             Assert.IsTrue(_router.End.BackToLobbyButton.IsVisible());
 
             _router.End.BackToLobbyButton.onClick.Invoke();
@@ -292,12 +293,15 @@ namespace ToyLine.Game.Tests
             Assert.IsTrue(session.Hand.IsEmpty, "rolled back");
             Round.Builder.Cancel();
 
-            // Continue is a vote: the battle ends for everyone once both have voted.
+            // The fight plays on the client too; Continue is a vote: the result ends for everyone once both have voted.
             host.Send(Command.SetReady(0, true));
             Round.Hud.ReadyButton.onClick.Invoke();
             _router.GameSpeed = 20f;
-            yield return Until(() => run.Phase == Phase.Battle, 20f, "battle");
-            Round.FinishBattle();
+            yield return Until(() => run.Phase == Phase.Battle, 20f, "fight");
+            Assert.IsFalse(Round.Hud.ContinueButton.IsVisible(), "no Continue during the fight");
+            yield return Until(() => Round.Table.UnitTiles == run.Fight.Fighters.Count, 5f, "the fighters on the client's table");
+            Assert.IsTrue(run.Players[1].Autopilot, "the client's hero is on autopilot");
+            yield return Until(() => run.Phase == Phase.Result, 60f, "the fight's result");
             yield return null;
             Assert.IsTrue(Round.Hud.ContinueButton.IsVisible());
             StringAssert.StartsWith("Continue 0/2", Ui.LabelOf(Round.Hud.ContinueButton).text);

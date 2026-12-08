@@ -112,7 +112,7 @@ namespace ToyLine.Game.Tests
 
         private NetClient Client(ITransport end, string address, string name)
         {
-            var c = new NetClient(end, Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), name);
+            var c = new NetClient(end, Data.Rules, GameVersion.DataHash(Data), GameVersion.Probe(Data), name);
             c.Connect(address);
             _pump.Each += (dt, now) => c.Update(now);
             return c;
@@ -208,7 +208,7 @@ namespace ToyLine.Game.Tests
         {
             var steam = new FakePlatform();
             _router.SetPlatform(steam);
-            var friendHost = new NetHost(steam.Network.CreateEnd("friend-host"), Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), "Bob");
+            var friendHost = new NetHost(steam.Network.CreateEnd("friend-host"), Data.Rules, GameVersion.DataHash(Data), GameVersion.Probe(Data), "Bob");
             _pump.Each += (dt, now) => friendHost.Update(now);
 
             // In the middle of a solo run.

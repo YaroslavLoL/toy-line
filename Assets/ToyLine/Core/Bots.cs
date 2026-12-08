@@ -141,7 +141,7 @@ namespace ToyLine.Core
 
     /// <summary>
     /// Builds one family (every SynergyBot of a team picks the same one): takes its family's parts that fit, merges first,
-    /// takes another family's part only to finish a toy that keeps two parts of its family, and keeps Guards in front.
+    /// and takes another family's part only to finish a toy that keeps two parts of its family.
     /// </summary>
     public sealed class SynergyBot : IBuildPolicy
     {
@@ -227,8 +227,6 @@ namespace ToyLine.Core
             Command place;
             if (p.Hand.IsEmpty)
             {
-                var guard = MoveGuardForward(s, player);
-                if (guard != null) return guard;
                 var room = BotMoves.MakeRoom(s, player, Value);
                 if (room != null) return room;
                 BeltPart best = null;
@@ -247,35 +245,68 @@ namespace ToyLine.Core
             }
             return Rank(s, player, p.Hand, out place) >= 0 ? place : Command.Scrap(player);
         }
+    }
 
-        /// <summary>A Guard of ours outside the front column moves there: to a free cell, else swapping with a non-Guard of ours.</summary>
-        private static Command MoveGuardForward(RunSession s, int player)
+    /// <summary>
+    /// A fixed way of steering a hero from the fight's state alone, for tests and the determinism probe: it exercises
+    /// the player-input path (intents, dashes, winding up) the same way on every machine. It walks at the nearest
+    /// standing enemy, strafing every other second, aims at it and attacks, dashes now and then, and holds wind-up.
+    /// </summary>
+    public static class ScriptedPilot
+    {
+        /// <summary>Intents change only this often, so the log stays small.</summary>
+        public const int Every = 10;
+
+        public static Intent Next(ArenaSim fight, int player, Intent current)
         {
-            int front = s.Config.Board.TeamColumns - 1;
-            foreach (var toy in s.Toys)
+            if (fight.Tick % Every != 0) return current;
+            var hero = fight.HeroOf(player);
+            if (hero == null || !hero.Standing) return Intent.Idle;
+            Fighter target = null;
+            long best = long.MaxValue;
+            foreach (var f in fight.Fighters)
             {
-                if (toy.Owner != player || toy.X == front || toy.Parts.Head.Def.Behavior != Behavior.Guard) continue;
-                for (int y = 0; y < s.Config.Board.Rows; y++)
-                    if (s.ToyAt(front, y) == null) return Command.MoveToy(player, toy.ToyId, front, y);
-                for (int y = 0; y < s.Config.Board.Rows; y++)
+                if (f.Side != Side.Enemy || !f.Standing) continue;
+                long d = Geometry.Dist2(hero.X, hero.Y, f.X, f.Y);
+                if (d < best)
                 {
-                    var other = s.ToyAt(front, y);
-                    if (other.Owner == player && other.Parts.Head.Def.Behavior != Behavior.Guard) return Command.MoveToy(player, toy.ToyId, front, y);
+                    best = d;
+                    target = f;
                 }
             }
-            return null;
+            if (target == null) return Intent.Idle;
+            int mx, my;
+            Geometry.Normalize(target.X - hero.X, target.Y - hero.Y, 1000, out mx, out my);
+            if (fight.Tick / 20 % 2 == 1)
+            {
+                int t = mx;
+                mx = -my;
+                my = t;
+            }
+            return new Intent
+            {
+                MoveX = mx,
+                MoveY = my,
+                AimX = target.X,
+                AimY = target.Y,
+                Attack = true,
+                Dash = fight.Tick % 70 == 0,
+                Wind = true,
+            };
         }
     }
 
     /// <summary>
     /// One bot playing one seat with <see cref="BotRunner"/>'s timing, for runs driven from outside (an online host or
-    /// client). Call <see cref="Next"/> right before each Build tick; it returns the command to send now, or null.
+    /// client). Call <see cref="Next"/> right before each tick; it returns the command to send now, or null. Its hero is
+    /// on autopilot (it asks for that first).
     /// </summary>
     public sealed class BotDriver
     {
         private readonly IBuildPolicy _bot;
         private Rng _rng;
         private int _due;
+        private bool _pilotAsked;
 
         public BotDriver(IBuildPolicy bot, int player, ulong policySeed)
         {
@@ -288,6 +319,11 @@ namespace ToyLine.Core
 
         public Command Next(RunSession s)
         {
+            if (!_pilotAsked && !s.Players[Player].Autopilot && (s.Phase == Phase.Build || s.Phase == Phase.Battle))
+            {
+                _pilotAsked = true;
+                return Command.SetAutopilot(Player, true);
+            }
             if (s.Phase != Phase.Build) return null;
             if (s.BuildTick == 0) _due = BotRunner.Delay(ref _rng);
             if (s.BuildTick < _due) return null;
@@ -306,22 +342,36 @@ namespace ToyLine.Core
 
         /// <summary>
         /// Each bot has its own random stream (<c>Derive(policySeed, player)</c>) for its delays and choices; bots that are
-        /// due in the same tick act in player order. Returns the finished run; <paramref name="rejected"/> counts commands
-        /// the run refused (a bot bug if not zero).
+        /// due in the same tick act in player order. In fights the AI drives every hero (autopilot), except the players
+        /// marked in <paramref name="scripted"/>, whose heroes follow <see cref="ScriptedPilot"/>. Returns the finished
+        /// run; <paramref name="rejected"/> counts commands the run refused (a bot bug if not zero).
         /// </summary>
-        public static RunSession Play(ulong seed, IReadOnlyList<IBuildPolicy> bots, ulong policySeed, BalanceConfig cfg, PartCatalog catalog, out int rejected)
+        public static RunSession Play(ulong seed, IReadOnlyList<IBuildPolicy> bots, ulong policySeed, Rules rules, out int rejected, bool[] scripted = null)
         {
             int players = bots.Count;
-            var s = new RunSession(seed, players, cfg, catalog);
+            var s = new RunSession(seed, players, rules);
             var rngs = new Rng[players];
             var due = new int[players];
             for (int i = 0; i < players; i++) rngs[i] = new Rng(Rng.Derive(policySeed, i));
             rejected = 0;
+            for (int i = 0; i < players; i++)
+                if (scripted == null || !scripted[i]) s.Apply(Command.SetAutopilot(i, true));
             while (!s.IsOver)
             {
-                if (s.Phase == Phase.Battle)
+                if (s.Phase == Phase.Result)
                 {
                     s.ContinueAfterBattle();
+                    continue;
+                }
+                if (s.Phase == Phase.Battle)
+                {
+                    for (int i = 0; i < players; i++)
+                    {
+                        if (scripted == null || !scripted[i]) continue;
+                        var intent = ScriptedPilot.Next(s.Fight, i, s.IntentOf(i));
+                        if (!intent.Equals(s.IntentOf(i)) && !s.Apply(Command.Steer(i, intent)).Accepted) rejected++;
+                    }
+                    s.Tick();
                     continue;
                 }
                 if (s.BuildTick == 0)
@@ -338,10 +388,10 @@ namespace ToyLine.Core
             return s;
         }
 
-        public static RunSession Play(ulong seed, IReadOnlyList<IBuildPolicy> bots, ulong policySeed, BalanceConfig cfg, PartCatalog catalog)
+        public static RunSession Play(ulong seed, IReadOnlyList<IBuildPolicy> bots, ulong policySeed, Rules rules)
         {
             int rejected;
-            return Play(seed, bots, policySeed, cfg, catalog, out rejected);
+            return Play(seed, bots, policySeed, rules, out rejected);
         }
 
         internal static int Delay(ref Rng rng)

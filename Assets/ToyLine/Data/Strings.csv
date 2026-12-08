@@ -33,13 +33,14 @@ hud.build,Build · {0} s
 hud.toys,Toys {0}/{1}
 hud.synergy,{0} {1}
 hud.synergy_level,{0} {1} (L{2})
-hud.speed1,×1
-hud.speed2,×2
 hud.ready,Ready
 hud.unready,Not Ready
 hud.continue,Continue
 hud.pause,Pause (Esc)
-hud.battle,Battle!
+hud.countdown,Get ready · {0}
+hud.fight,Fight · {0} s
+hud.overtime,"Overtime · {0} s · no healing, hits grow"
+hud.enemies,Enemies {0}
 hud.battle_won,Battle won
 hud.battle_lost,Battle lost
 family.tin,Tin
@@ -53,13 +54,13 @@ slot.head,Head
 slot.body,Body
 slot.tool,Tool
 unit.boss,BOSS
+unit.hero,HERO
 end.victory,VICTORY
 end.defeat,DEFEAT
 end.round,Round {0} of {1}
 end.new_run,New Run
 bench.teammate_left,{0} · left
 hud.continue_votes,Continue {0}/{1}
-hud.fast_votes,×2 {0}/{1}
 hud.menu,Menu (Esc)
 hand.snatched,snatched!
 end.back_to_lobby,Back to lobby

@@ -7,20 +7,19 @@ using Ping = ToyLine.Core.Net.Ping;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The round, on a 3D table (M1.5-D3): the board far away, the belt in the middle, the benches along the players'
+    /// The round, on a 3D table (M1.5-D3): the arena far away, the belt in the middle, the benches along the players'
     /// edge, the HUD over the top of the screen; the camera is aimed so the table fills the screen under the HUD at any
-    /// aspect. Build: the mouse grabs, places, merges, scraps and moves toys through
-    /// <see cref="BuildInput"/>; Space is Ready. Battle: <see cref="BattleReplay"/> plays the result back at ×1 or ×2,
-    /// then Continue. The last battle of a run is shown too: the screen holds until Continue, then the router shows the
-    /// end screen. Online (M1-T6) the other benches are the teammates', their cursors and pings show, Continue and ×2
-    /// are votes, and Esc opens a menu without pausing.
+    /// aspect. Build: the mouse grabs, places, merges, swaps and scraps (parts, and toys dropped on the bin) through
+    /// <see cref="BuildInput"/>; the toys stand in their start formation; Space is Ready. The fight (M1.5-A4) is live: <see cref="TableView"/> shows
+    /// <see cref="RunSession.Fight"/> as it ticks, and the result waits for Continue. Until A5 gives the player their
+    /// hero to steer, the local hero is on autopilot (the AI drives it). The last fight of a run is shown too: the
+    /// screen holds until Continue, then the router shows the end screen. Online (M1-T6) the other benches are the
+    /// teammates', their cursors and pings show, Continue is a vote, and Esc opens a menu without pausing.
     /// </summary>
     public sealed class RoundScreen : GameScreen
     {
-        private BattleReport _shown;
-        private BattleReport _dismissed;
-        private double _battleTime;
-        private float _soloSpeed = 1f;
+        private ArenaSim _dismissed;
+        private RunSession _pilotAskedIn;
 
         public RoundWorld World { get; private set; }
         public HudView Hud { get; private set; }
@@ -31,44 +30,32 @@ namespace ToyLine.Game
         public HandView Hand { get; private set; }
         public HoverView Hover { get; private set; }
         public BuildInput Builder { get; private set; }
-        /// <summary>The battle on screen, null in Build.</summary>
-        public BattleReplay Replay { get; private set; }
-
-        /// <summary>Playback speed: the player's choice solo, ×2 online only when everyone voted for it.</summary>
-        public float BattleSpeed
-        {
-            get { return Session != null && Session.Online ? (Session.Fast ? 2f : 1f) : _soloSpeed; }
-        }
-
         private GameSession Session { get { return Router.Session; } }
 
-        /// <summary>The run ended in a battle the player has not dismissed yet: keep showing it.</summary>
+        /// <summary>The run ended in a fight the player has not dismissed yet: keep showing it.</summary>
         public override bool Holds
         {
-            get { return Run != null && Run.IsOver && Run.LastBattle != null && Run.LastBattle != _dismissed; }
+            get { return Run != null && Run.IsOver && Run.Fight != null && Run.Fight != _dismissed; }
         }
 
         protected override void OnBuild(RectTransform root)
         {
             var cfg = Router.Data.Balance;
             var camera = Router.Canvas.worldCamera;
-            World = new RoundWorld(Router.transform, cfg.Board, cfg.Build.Frames, cfg.MaxPlayers);
-            Table = new TableView(root, World, camera, cfg.TicksPerSecond);
+            World = new RoundWorld(Router.transform, cfg.Arena, cfg.Build.Frames, cfg.MaxPlayers);
+            Table = new TableView(root, World, camera);
             Belt = new BeltView(root, World, camera);
             Bench = new BenchView(root, World, camera, cfg.Build.Frames, cfg.MaxPlayers);
             Hover = new HoverView(root, World);
-            Hud = new HudView(root, ToggleReady, Next, SetSpeed, () => Router.TogglePause());
+            Hud = new HudView(root, ToggleReady, Next, () => Router.TogglePause());
             Cursors = new CursorsView(root);
             Hand = new HandView(root, World);
             Builder = new BuildInput(this);
-            _soloSpeed = 1f;
         }
 
         public override void OnShow()
         {
-            _shown = null;
             _dismissed = null;
-            Replay = null;
             World.Visible = true;
             Table.ClearBattle();
             Builder.Cancel();
@@ -91,8 +78,9 @@ namespace ToyLine.Game
             var run = Run;
             Aim();
             Feedback();
+            Autopilot(run);
             if (run.Phase == Phase.Build) BuildFrame();
-            else BattleFrame(run, dt);
+            else FightFrame(run, dt);
             PrimaryButton = run.Phase == Phase.Build ? Hud.ReadyButton : Hud.ContinueButton;
             Hand.Tick(Time.unscaledDeltaTime);
         }
@@ -111,13 +99,15 @@ namespace ToyLine.Game
             World.Aim(camera, HudView.Height * scale / h);
         }
 
-        /// <summary>Plays the battle on screen to its end at once (tests).</summary>
-        public void FinishBattle()
+        /// <summary>
+        /// Until M1.5-A5 the player cannot steer their hero yet, so it goes on autopilot: asked for once per run, in
+        /// Build or a fight (online the answer comes with a step).
+        /// </summary>
+        private void Autopilot(RunSession run)
         {
-            if (Replay == null) return;
-            Replay.PlayToEnd(e => Table.OnEvent(e, Replay));
-            Table.Animate(10f, Replay);
-            ShowBattleHud(Run);
+            int me = Session.LocalPlayer;
+            if (_pilotAskedIn == run || run.IsOver || !GameClock.Ticks(run.Phase) || me >= run.PlayerCount) return;
+            if (run.Players[me].Autopilot || Session.Send(Command.SetAutopilot(me, true)).Accepted) _pilotAskedIn = run;
         }
 
         /// <summary>Late answers from the host (shake, "snatched!") and the others' pings.</summary>
@@ -139,16 +129,11 @@ namespace ToyLine.Game
         {
             var run = Run;
             int me = Session.LocalPlayer;
-            if (Replay != null)
-            {
-                Replay = null;
-                Table.ClearBattle();
-            }
             Vector2 pointer;
             bool hasPointer = ReadMouse(out pointer);
             if (!Router.MenuOpen && Input.Ready.WasPressedThisFrame()) ToggleReady();
 
-            Table.ShowToys(run, me, Builder.Dragging == BuildInput.DragKind.Toy ? Builder.DraggedToy : -1);
+            Table.ShowToys(run, Builder.Dragging == BuildInput.DragKind.Toy ? Builder.DraggedToy : -1);
             Belt.Show(run, Mathf.Clamp01(Session.TickFraction), Session.Takes);
             Bench.Show(run, me, Session.NameOf);
             Hud.ShowBuild(run, me);
@@ -187,7 +172,7 @@ namespace ToyLine.Game
             return true;
         }
 
-        /// <summary>Right click: a "!" here for everyone, on whatever is under the pointer (a part, a toy or a cell).</summary>
+        /// <summary>Right click: a "!" here for everyone, on whatever is under the pointer (a part, a toy or the table).</summary>
         public void Ping(Vector2 screen)
         {
             var local = ToLocal(screen);
@@ -198,7 +183,6 @@ namespace ToyLine.Game
             bool build = Run.Phase == Phase.Build;
             int part = build ? Belt.PartAt(screen, camera) : 0;
             int toy = build ? Builder.ToyUnder(screen) : -1;
-            int x, y;
             if (part != 0)
             {
                 target = PingTarget.Part;
@@ -208,10 +192,6 @@ namespace ToyLine.Game
             {
                 target = PingTarget.Toy;
                 id = toy;
-            }
-            else if (Table.CellAt(screen, camera, out x, out y))
-            {
-                id = y * Run.Config.Board.Columns + x;
             }
             Session.SendPing(target, id, ToReference(local));
         }
@@ -244,54 +224,29 @@ namespace ToyLine.Game
             if (!result.Accepted) Hand.Shake();
         }
 
-        // ---------------------------------------------------------------- Battle
+        // ---------------------------------------------------------------- the fight
 
-        private void BattleFrame(RunSession run, float dt)
+        private void FightFrame(RunSession run, float dt)
         {
             Cursors.Hide();
             Hover.Hide();
-            if (run.LastBattle == null) return;
-            if (run.LastBattle != _shown) StartBattle(run);
             Hand.Hide();
             Builder.Cancel();
-            float battleDt = dt * BattleSpeed;
-            _battleTime += battleDt;
-            Replay.AdvanceTo((int)(_battleTime * run.Config.TicksPerSecond), e => Table.OnEvent(e, Replay));
-            Table.Animate(battleDt, Replay);
-            ShowBattleHud(run);
-        }
-
-        private void ShowBattleHud(RunSession run)
-        {
-            if (Session.Online) Hud.ShowBattle(run, Replay, Session);
-            else Hud.ShowBattle(run, Replay, _soloSpeed);
-        }
-
-        private void StartBattle(RunSession run)
-        {
-            _shown = run.LastBattle;
-            _battleTime = 0;
-            Replay = new BattleReplay(_shown);
-            Table.ShowBattle(Replay, run);
+            if (run.Fight == null) return;
             Belt.Clear();
             Bench.Show(run, Session.LocalPlayer, Session.NameOf);
-        }
-
-        /// <summary>Solo: ×1 or ×2. Online: the ×2 button turns our vote for ×2 on or off.</summary>
-        private void SetSpeed(float speed)
-        {
-            if (Session.Online) Session.VoteFast(!Session.VotedFast);
-            else _soloSpeed = speed;
+            Table.ShowFight(run, Session.TickFraction, dt);
+            Hud.ShowFight(run, Session);
         }
 
         /// <summary>
-        /// Continue after the battle: the next round (online: our vote for it), or the end screen after the last
-        /// battle of the run.
+        /// Continue after the fight's result: the next round (online: our vote for it), or the end screen after the
+        /// last fight of the run.
         /// </summary>
         private void Next()
         {
-            if (Replay == null || !Replay.IsDone) return;
-            if (Run.IsOver) _dismissed = Run.LastBattle;
+            if (Run.Phase == Phase.Battle || Run.Fight == null) return;
+            if (Run.IsOver) _dismissed = Run.Fight;
             else Session.Continue();
             Router.Sync();
         }

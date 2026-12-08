@@ -88,7 +88,7 @@ namespace ToyLine.Game
 
         public abstract CommandResult Send(Command command);
 
-        /// <summary>After a battle: solo moves on at once; online it is the player's Continue vote.</summary>
+        /// <summary>After a fight's result: solo moves on at once; online it is the player's Continue vote.</summary>
         public abstract void Continue();
 
         /// <summary>What the local player holds, as the screen should show it (a client shows a grab at once).</summary>
@@ -112,15 +112,8 @@ namespace ToyLine.Game
         }
 
         public virtual int ContinueVotes { get { return 0; } }
-        public virtual int FastVotes { get { return 0; } }
         public virtual int Voters { get { return 1; } }
         public virtual bool VotedContinue { get { return false; } }
-        public virtual bool VotedFast { get { return false; } }
-
-        /// <summary>×2 battle playback for everyone (every connected player voted for it).</summary>
-        public virtual bool Fast { get { return false; } }
-
-        public virtual void VoteFast(bool on) { }
 
         /// <summary>Other players' cursors, in reference canvas units (1920×1080).</summary>
         public virtual IReadOnlyDictionary<int, Cursor> Cursors { get { return NoCursors; } }

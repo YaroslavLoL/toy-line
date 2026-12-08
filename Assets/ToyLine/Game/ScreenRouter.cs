@@ -78,6 +78,7 @@ namespace ToyLine.Game
             Round = Add(new RoundScreen(), screens);
             _screens[Phase.Build] = Round;
             _screens[Phase.Battle] = Round;
+            _screens[Phase.Result] = Round;
             End = Add(new EndScreen(), screens);
             _screens[Phase.Won] = End;
             _screens[Phase.Lost] = End;

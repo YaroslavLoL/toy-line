@@ -6,13 +6,13 @@ namespace ToyLine.Core
 {
     /// <summary>
     /// A run's whole state as plain data (<see cref="RunSession.Snapshot"/>). The host sends it to a client whose state
-    /// has diverged, and the client continues from it. Everything that defines what happens next is here; the last
-    /// battle travels as the toys that fought it and is simulated again on arrival.
+    /// has diverged, and the client continues from it. Everything that defines what happens next is here; the round's
+    /// fight travels as who the AI drove at its start and the commands applied in it, and is simulated again on arrival.
     /// </summary>
     public sealed class RunSnapshot
     {
         /// <summary>Bump when the fields change: an old snapshot is refused rather than misread.</summary>
-        public const int CurrentFormat = 1;
+        public const int CurrentFormat = 2;
 
         public int Format;
         public ulong Seed;
@@ -30,10 +30,12 @@ namespace ToyLine.Core
         public List<PlayerSnap> PlayerStates;
         public List<ToySnap> Toys;
         public List<RoundRecord> History;
-        /// <summary>Round of <see cref="RunSession.LastBattle"/>, 0 when there is none yet.</summary>
-        public int BattleRound;
-        /// <summary>The toys as they went into the last battle (null when there is none yet).</summary>
-        public List<ToySnap> BattleToys;
+        /// <summary>Whose hero the AI drove when the round's fight started (null in Build: no fight).</summary>
+        public List<bool> FightAi;
+        /// <summary>The fight's ticks so far.</summary>
+        public int FightTick;
+        /// <summary>The commands applied during the fight, in order.</summary>
+        public List<LoggedCommand> FightLog;
     }
 
     /// <summary>A part and its stars; null in a snapshot means an empty slot or hand.</summary>
@@ -57,6 +59,7 @@ namespace ToyLine.Core
         public int HandInstanceId;
         public bool Ready;
         public bool Left;
+        public bool Autopilot;
         /// <summary>Each frame as [head, body, tool].</summary>
         public List<PartSnap[]> Frames;
     }
@@ -68,8 +71,6 @@ namespace ToyLine.Core
         public PartSnap Head;
         public PartSnap Body;
         public PartSnap Tool;
-        public int X;
-        public int Y;
     }
 
     public sealed partial class RunSession
@@ -101,18 +102,20 @@ namespace ToyLine.Core
                     HandInstanceId = p.HandInstanceId,
                     Ready = p.Ready,
                     Left = p.Left,
+                    Autopilot = p.Autopilot,
                     Frames = p.Frames.Select(f => new[] { Snap(f.Head), Snap(f.Body), Snap(f.Tool) }).ToList(),
                 }).ToList(),
                 Toys = _toys.Select(Snap).ToList(),
                 History = _history.ToList(),
-                BattleRound = LastBattle != null ? LastBattle.Round : 0,
-                BattleToys = _battleToys != null ? _battleToys.Select(Snap).ToList() : null,
+                FightAi = Fight != null ? _fightAi.ToList() : null,
+                FightTick = Fight != null ? Fight.Tick : 0,
+                FightLog = Fight != null ? _fightLog.Select(c => new LoggedCommand { Round = c.Round, Phase = c.Phase, Tick = c.Tick, Command = c.Command.Clone() }).ToList() : null,
             };
             return Json.Serialize(snap);
         }
 
         /// <summary>A run that continues exactly where the snapshotted one was. Throws <see cref="FormatException"/> on a bad snapshot.</summary>
-        public static RunSession FromSnapshot(string json, BalanceConfig cfg, PartCatalog catalog)
+        public static RunSession FromSnapshot(string json, Rules rules)
         {
             RunSnapshot snap;
             try
@@ -127,7 +130,8 @@ namespace ToyLine.Core
             if (snap.Format != RunSnapshot.CurrentFormat) throw new FormatException("run snapshot format " + snap.Format + ", expected " + RunSnapshot.CurrentFormat);
             if (snap.PlayerStates == null || snap.PlayerStates.Count != snap.Players) throw new FormatException("run snapshot: players do not match");
 
-            var s = new RunSession(snap.Seed, snap.Players, cfg, catalog);
+            if (snap.Players < 1 || snap.Players > rules.Balance.MaxPlayers) throw new FormatException("run snapshot: bad player count");
+            var s = new RunSession(snap.Seed, snap.Players, rules);
             s.Round = snap.Round;
             s.Phase = snap.Phase;
             s.Lives = snap.Lives;
@@ -149,6 +153,7 @@ namespace ToyLine.Core
                 p.HandInstanceId = from.HandInstanceId;
                 p.Ready = from.Ready;
                 p.Left = from.Left;
+                p.Autopilot = from.Autopilot;
                 if (from.Frames == null || from.Frames.Count != p.Frames.Length) throw new FormatException("run snapshot: frames do not match");
                 for (int f = 0; f < p.Frames.Length; f++)
                 {
@@ -166,17 +171,41 @@ namespace ToyLine.Core
             s._history.AddRange(snap.History ?? new List<RoundRecord>());
             s._log.Clear();
 
-            if (snap.BattleToys != null)
-            {
-                s._battleToys = snap.BattleToys.Select(s.ToyFrom).ToList();
-                s.LastBattle = s.Battle(snap.BattleRound, s._battleToys);
-            }
-            else
-            {
-                s._battleToys = null;
-                s.LastBattle = null;
-            }
+            s.Fight = null;
+            s.Army = null;
+            s._fightAi = null;
+            s._fightLog.Clear();
+            for (int i = 0; i < s._intents.Length; i++) s._intents[i] = Intent.Idle;
+            bool fighting = s.Phase != Phase.Build;
+            if (fighting != (snap.FightAi != null)) throw new FormatException("run snapshot: the fight does not match the phase");
+            if (fighting) s.RebuildFight(snap.FightAi, snap.FightTick, snap.FightLog ?? new List<LoggedCommand>());
             return s;
+        }
+
+        /// <summary>Starts the round's fight again and plays it to <paramref name="tick"/> with the commands of <paramref name="log"/>.</summary>
+        private void RebuildFight(List<bool> ai, int tick, List<LoggedCommand> log)
+        {
+            if (ai.Count != PlayerCount) throw new FormatException("run snapshot: fight players do not match");
+            _fightAi = ai.ToArray();
+            StartFight();
+            int i = 0;
+            while (true)
+            {
+                while (i < log.Count && log[i].Tick == Fight.Tick)
+                {
+                    var c = log[i].Command;
+                    bool fightCommand = c != null && (c.Type == CommandType.Intent || c.Type == CommandType.Leave || c.Type == CommandType.Autopilot);
+                    if (!fightCommand || c.Player < 0 || c.Player >= PlayerCount || (c.Type == CommandType.Intent && !c.Intent.HasValue))
+                        throw new FormatException("run snapshot: bad fight command " + c);
+                    Steer(c);
+                    _fightLog.Add(log[i]);
+                    i++;
+                }
+                if (Fight.Tick >= tick || Fight.IsOver) break;
+                Fight.Step(_intents);
+            }
+            if (i != log.Count || Fight.Tick != tick) throw new FormatException("run snapshot: the fight log does not fit tick " + tick);
+            if ((Phase == Phase.Battle) == Fight.IsOver) throw new FormatException("run snapshot: the fight " + (Fight.IsOver ? "is over" : "is not over") + " in " + Phase);
         }
 
         private static PartSnap Snap(PartStack part)
@@ -186,7 +215,7 @@ namespace ToyLine.Core
 
         private static ToySnap Snap(Toy t)
         {
-            return new ToySnap { ToyId = t.ToyId, Owner = t.Owner, Head = Snap(t.Parts.Head), Body = Snap(t.Parts.Body), Tool = Snap(t.Parts.Tool), X = t.X, Y = t.Y };
+            return new ToySnap { ToyId = t.ToyId, Owner = t.Owner, Head = Snap(t.Parts.Head), Body = Snap(t.Parts.Body), Tool = Snap(t.Parts.Tool) };
         }
 
         private PartDef Def(string id)
@@ -210,7 +239,8 @@ namespace ToyLine.Core
         {
             try
             {
-                return new Toy { ToyId = t.ToyId, Owner = t.Owner, Parts = new ToyBlueprint(Part(t.Head), Part(t.Body), Part(t.Tool)), X = t.X, Y = t.Y };
+                if (t.Owner < 0 || t.Owner >= PlayerCount) throw new FormatException("run snapshot: toy " + t.ToyId + " has no owner");
+                return new Toy { ToyId = t.ToyId, Owner = t.Owner, Parts = new ToyBlueprint(Part(t.Head), Part(t.Body), Part(t.Tool)) };
             }
             catch (ArgumentException e)
             {

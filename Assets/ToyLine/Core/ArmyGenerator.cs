@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace ToyLine.Core
 {
-    /// <summary>A generated enemy side: its toys, its boss (if any) and every unit placed on the enemy half.</summary>
+    /// <summary>A generated enemy side: its toys, its boss (if any) and every unit placed in the enemy's start zone.</summary>
     public sealed class Army
     {
         public int Round;
@@ -16,8 +16,10 @@ namespace ToyLine.Core
         public int Spent;
         public List<ToyBlueprint> Toys = new List<ToyBlueprint>();
         public BossConfig Boss;
-        /// <summary>Boss first (if any), then toys in formation order; ready for <see cref="BattleSim"/>.</summary>
-        public List<BattleUnit> Units = new List<BattleUnit>();
+        /// <summary>Boss first (if any), then toys in formation order; ready for <see cref="ArenaSim"/>.</summary>
+        public List<ArenaUnit> Units = new List<ArenaUnit>();
+        /// <summary>Where each of <see cref="Units"/> stands on the enemy grid (same order).</summary>
+        public List<EnemySpot> Spots = new List<EnemySpot>();
     }
 
     /// <summary>
@@ -45,8 +47,8 @@ namespace ToyLine.Core
                 army.Secondary = others[rng.Range(0, others.Count)];
             }
 
-            int maxToys = cfg.ToyLimitAt(round) * players;
-            int cells = (cfg.Board.Columns - cfg.Board.TeamColumns) * cfg.Board.Rows - (army.Boss != null ? 1 : 0);
+            int maxToys = (cfg.ToyLimitAt(round) * players * a.ToyCapPercent + 50) / 100;
+            int cells = Formation.EnemyColumns(cfg.Arena) * Formation.EnemyRows(cfg.Arena) - (army.Boss != null ? 1 : 0);
             maxToys = Math.Min(maxToys, cells);
 
             // Toys at ★1 while the budget lasts.
@@ -106,25 +108,29 @@ namespace ToyLine.Core
         }
 
         /// <summary>
-        /// Mirror of the team's formation: the boss in the middle of the front column, then the toys column by column
-        /// from the front (column TeamColumns), top to bottom.
+        /// The enemy grid (<see cref="Formation.Enemy"/>): the boss in the middle of the front column (moved back until
+        /// its whole body is in the enemy's zone), then the toys column by column from the front, top to bottom.
         /// </summary>
         private static void Place(Army army, BalanceConfig cfg)
         {
-            int cols = cfg.Board.Columns, rows = cfg.Board.Rows, front = cfg.Board.TeamColumns;
+            var a = cfg.Arena;
+            int cols = Formation.EnemyColumns(a), rows = Formation.EnemyRows(a);
             var taken = new bool[cols, rows];
             if (army.Boss != null)
             {
-                int by = rows / 2;
-                army.Units.Add(BattleUnit.FromBoss(army.Boss, army.Players, cfg, front, by, BossSourceId));
-                taken[front, by] = true;
+                var spot = Formation.Enemy(a, 0, rows / 2);
+                // A boss is wider than a toy: its body stays inside the enemy's zone too.
+                spot.X = Math.Max(spot.X, a.Width - a.EnemyZone + a.BossRadius);
+                army.Units.Add(ArenaUnit.FromBoss(army.Boss, army.Players, cfg, spot.X, spot.Y, BossSourceId));
+                army.Spots.Add(spot);
+                taken[0, rows / 2] = true;
             }
             var synergy = SynergyLevels.Of(army.Toys, cfg.Synergy);
             var order = Enumerable.Range(0, army.Toys.Count)
                 .Select(i => new { Index = i, Stats = UnitStats.From(army.Toys[i], synergy, cfg) })
                 .OrderBy(t => Role(t.Stats)).ThenBy(t => t.Index)
                 .ToList();
-            int x = front, y = 0;
+            int x = 0, y = 0;
             foreach (var t in order)
             {
                 while (taken[x, y])
@@ -137,7 +143,9 @@ namespace ToyLine.Core
                     }
                 }
                 taken[x, y] = true;
-                army.Units.Add(new BattleUnit { Stats = t.Stats, X = x, Y = y, SourceId = t.Index, Label = army.Toys[t.Index].ToString() });
+                var spot = Formation.Enemy(a, x, y);
+                army.Units.Add(ArenaUnit.FromEnemy(t.Stats, spot.X, spot.Y, t.Index, army.Toys[t.Index].ToString()));
+                army.Spots.Add(spot);
             }
         }
     }

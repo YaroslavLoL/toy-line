@@ -4,10 +4,11 @@ using UnityEngine;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The round's table in 3D (M1.5-D3). Far to near: the board (12 × 6 cells, the team's half bluish, the enemy's
-    /// reddish), the belt with its rollers and the hopper that holds the next part, then the benches along the players'
-    /// edge (<see cref="BenchView"/> builds those). Sizes are table units: a board cell is 1 × 1; x runs to the right,
-    /// z away from the players, y up from the table top (y = 0). This class owns the fixed scenery, the layout that
+    /// The round's table in 3D (M1.5-D3). Far to near: the arena (<see cref="ArenaWidth"/> table units wide, the team's
+    /// start zone bluish, the enemy's reddish), the belt with its rollers and the hopper that holds the next part, then
+    /// the benches along the players' edge (<see cref="BenchView"/> builds those). Sizes are table units; x runs to the
+    /// right, z away from the players, y up from the table top (y = 0). Arena mils map onto the mat: x to the right,
+    /// arena y away from the players (player 0's group stands farthest). This class owns the fixed scenery, the layout that
     /// every view and every pick uses, the outline under the pointer and the camera's aim; the views put the things
     /// that move on it.
     /// </summary>
@@ -25,12 +26,13 @@ namespace ToyLine.Game
         public const float BeltTop = 0.1f;
         public const float HopperSize = 0.8f;
         public const float HopperHeight = 0.3f;
+        /// <summary>The arena mat's width in table units (the old board's).</summary>
+        public const float ArenaWidth = 12f;
         private const float Gap = 0.5f;
         private const float OutlineWidth = 0.05f;
 
-        private readonly int _columns;
-        private readonly int _rows;
-        private readonly int _teamColumns;
+        private readonly ArenaConfig _arena;
+        private readonly float _perMil;
         private readonly int _frames;
         private readonly float[] _seatLeft;
         private readonly float[] _seatWidth;
@@ -40,22 +42,21 @@ namespace ToyLine.Game
         private int _aimedHeight;
         private float _aimedTop = -1f;
 
-        public RoundWorld(Transform parent, BoardConfig board, int frames, int seats)
+        public RoundWorld(Transform parent, ArenaConfig arena, int frames, int seats)
         {
-            _columns = board.Columns;
-            _rows = board.Rows;
-            _teamColumns = board.TeamColumns;
+            _arena = arena;
+            _perMil = ArenaWidth / arena.Width;
             _frames = frames;
             Root = new GameObject("Round world").transform;
             Root.SetParent(parent, false);
 
             BenchZ = BenchDepth * 0.5f;
             BeltZ = BenchDepth + Gap + BeltDepth * 0.5f;
-            BoardNear = BenchDepth + Gap + BeltDepth + Gap;
-            BoardFar = BoardNear + _rows;
-            BoardLeft = -_columns * 0.5f;
-            BeltStart = BoardLeft;
-            BeltEnd = -BoardLeft;
+            ArenaNear = BenchDepth + Gap + BeltDepth + Gap;
+            ArenaFar = ArenaNear + arena.Depth * _perMil;
+            ArenaLeft = -ArenaWidth * 0.5f;
+            BeltStart = ArenaLeft;
+            BeltEnd = -ArenaLeft;
             HopperPoint = new Vector3(BeltStart - 0.2f - HopperSize * 0.5f, HopperHeight, BeltZ);
 
             _seatLeft = new float[seats];
@@ -87,14 +88,15 @@ namespace ToyLine.Game
             set { if (Root.gameObject.activeSelf != value) Root.gameObject.SetActive(value); }
         }
 
-        public int Columns { get { return _columns; } }
-        public int Rows { get { return _rows; } }
+        public ArenaConfig Arena { get { return _arena; } }
+        /// <summary>Table units per arena mil.</summary>
+        public float PerMil { get { return _perMil; } }
         /// <summary>Centre line of the benches' frames.</summary>
         public float BenchZ { get; private set; }
         public float BeltZ { get; private set; }
-        public float BoardNear { get; private set; }
-        public float BoardFar { get; private set; }
-        public float BoardLeft { get; private set; }
+        public float ArenaNear { get; private set; }
+        public float ArenaFar { get; private set; }
+        public float ArenaLeft { get; private set; }
         public float BeltStart { get; private set; }
         public float BeltEnd { get; private set; }
         /// <summary>The top of the hopper, where the next part stands.</summary>
@@ -108,7 +110,7 @@ namespace ToyLine.Game
                 float left = Mathf.Min(HopperPoint.x - HopperSize * 0.5f, _seatLeft[0]) - 0.15f;
                 float right = Mathf.Max(BeltEnd + 0.35f, _seatLeft[_seatLeft.Length - 1] + _seatWidth[_seatWidth.Length - 1]) + 0.15f;
                 var min = new Vector3(left, 0f, -0.75f);
-                var max = new Vector3(right, 0.9f, BoardFar + 0.1f);
+                var max = new Vector3(right, 0.9f, ArenaFar + 0.1f);
                 var box = new Bounds();
                 box.SetMinMax(min, max);
                 return box;
@@ -117,17 +119,17 @@ namespace ToyLine.Game
 
         // ---------------------------------------------------------------- layout
 
-        /// <summary>The middle of cell (x, y) on the table; row 0 is the far one. Fractions give points between cells.</summary>
-        public Vector3 CellPoint(float x, float y) { return new Vector3(BoardLeft + x + 0.5f, 0f, BoardFar - y - 0.5f); }
+        /// <summary>The table point of an arena point (mils).</summary>
+        public Vector3 ArenaPoint(float x, float y) { return new Vector3(ArenaLeft + x * _perMil, 0f, ArenaNear + y * _perMil); }
 
-        /// <summary>The cell a table point is in.</summary>
-        public bool CellOf(Vector3 point, out int x, out int y)
+        /// <summary>The arena point (mils) of a table point; false off the arena.</summary>
+        public bool ArenaOf(Vector3 point, out int x, out int y)
         {
-            float fx = point.x - BoardLeft;
-            float fy = BoardFar - point.z;
-            x = Mathf.FloorToInt(fx);
-            y = Mathf.FloorToInt(fy);
-            return fx >= 0f && fy >= 0f && x < _columns && y < _rows;
+            float fx = (point.x - ArenaLeft) / _perMil;
+            float fy = (point.z - ArenaNear) / _perMil;
+            x = Mathf.RoundToInt(fx);
+            y = Mathf.RoundToInt(fy);
+            return fx >= 0f && fy >= 0f && fx <= _arena.Width && fy <= _arena.Depth;
         }
 
         /// <summary>A point on the belt's surface, 0 at the left end (where parts come on) and 1 at the right.</summary>
@@ -258,33 +260,35 @@ namespace ToyLine.Game
         // Dark walnut: the board, the belt and the benches stand out on it, and names in the players' colours read.
         private static readonly Color Wood = new Color32(82, 64, 52, 255);
         private static readonly Color TeamLight = new Color32(74, 88, 110, 255);
-        private static readonly Color TeamDark = new Color32(64, 77, 97, 255);
+        private static readonly Color MiddleColor = new Color32(70, 72, 80, 255);
         private static readonly Color EnemyLight = new Color32(106, 72, 76, 255);
-        private static readonly Color EnemyDark = new Color32(94, 63, 67, 255);
 
         private void BuildTable()
         {
             var view = ViewBox;
-            float left = view.min.x - 0.4f, right = view.max.x + 0.4f, near = -0.95f, far = BoardFar + 0.55f;
+            float left = view.min.x - 0.4f, right = view.max.x + 0.4f, near = -0.95f, far = ArenaFar + 0.55f;
             ToyKit.Piece(Root, PrimitiveType.Cube, new Vector3((left + right) * 0.5f, -0.15f, (near + far) * 0.5f),
                 new Vector3(right - left, 0.3f, far - near), ToyKit.Mat(Wood, 0f, 0.3f)).name = "Table";
 
-            var board = new GameObject("Board").transform;
-            board.SetParent(Root, false);
-            var mat = ToyKit.Mat(new Color32(46, 48, 56, 255), 0f, 0.2f);
-            ToyKit.Piece(board, PrimitiveType.Cube, new Vector3(0f, 0.01f, (BoardNear + BoardFar) * 0.5f), new Vector3(_columns + 0.16f, 0.02f, _rows + 0.16f), mat).name = "Mat";
-            for (int y = 0; y < _rows; y++)
-                for (int x = 0; x < _columns; x++)
-                {
-                    bool team = x < _teamColumns;
-                    bool light = (x + y) % 2 == 0;
-                    var color = team ? (light ? TeamLight : TeamDark) : (light ? EnemyLight : EnemyDark);
-                    var p = CellPoint(x, y);
-                    ToyKit.Piece(board, PrimitiveType.Cube, new Vector3(p.x, 0.026f, p.z), new Vector3(0.94f, 0.012f, 0.94f), ToyKit.Mat(color, 0f, 0.25f)).name = "Cell " + x + "," + y;
-                }
-            float divider = BoardLeft + _teamColumns;
-            ToyKit.Piece(board, PrimitiveType.Cube, new Vector3(divider, 0.035f, (BoardNear + BoardFar) * 0.5f), new Vector3(0.05f, 0.02f, _rows + 0.16f),
-                ToyKit.Mat(new Color32(214, 204, 184, 255), 0f, 0.3f)).name = "Divider";
+            var arena = new GameObject("Arena").transform;
+            arena.SetParent(Root, false);
+            float width = ArenaWidth, depth = ArenaFar - ArenaNear, mid = (ArenaNear + ArenaFar) * 0.5f;
+            ToyKit.Piece(arena, PrimitiveType.Cube, new Vector3(0f, 0.01f, mid), new Vector3(width + 0.16f, 0.02f, depth + 0.16f),
+                ToyKit.Mat(new Color32(46, 48, 56, 255), 0f, 0.2f)).name = "Mat";
+            float team = _arena.TeamZone * _perMil, enemy = _arena.EnemyZone * _perMil;
+            Zone(arena, "Team zone", ArenaLeft, team, TeamLight);
+            Zone(arena, "Middle", ArenaLeft + team, width - team - enemy, MiddleColor);
+            Zone(arena, "Enemy zone", -ArenaLeft - enemy, enemy, EnemyLight);
+            var line = ToyKit.Mat(new Color32(214, 204, 184, 255), 0f, 0.3f);
+            ToyKit.Piece(arena, PrimitiveType.Cube, new Vector3(ArenaLeft + team, 0.035f, mid), new Vector3(0.05f, 0.02f, depth), line).name = "Team line";
+            ToyKit.Piece(arena, PrimitiveType.Cube, new Vector3(-ArenaLeft - enemy, 0.035f, mid), new Vector3(0.05f, 0.02f, depth), line).name = "Enemy line";
+        }
+
+        private void Zone(Transform parent, string name, float left, float width, Color color)
+        {
+            float mid = (ArenaNear + ArenaFar) * 0.5f;
+            ToyKit.Piece(parent, PrimitiveType.Cube, new Vector3(left + width * 0.5f, 0.026f, mid), new Vector3(width - 0.06f, 0.012f, ArenaFar - ArenaNear - 0.06f),
+                ToyKit.Mat(color, 0f, 0.25f)).name = name;
         }
 
         private void BuildBelt()

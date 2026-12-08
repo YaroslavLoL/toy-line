@@ -34,9 +34,9 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(6, cfg.ToyLimitAt(12));
             CollectionAssert.AreEqual(new[] { 60, 35, 5 }, cfg.StarWeightsAt(8));
             Assert.AreEqual(10, cfg.SpawnIntervalTicks(4));
-            Assert.AreEqual(8, cfg.ArmyBudget(1, 1));
-            Assert.AreEqual(52, cfg.ArmyBudget(12, 1));
-            Assert.AreEqual(224, cfg.ArmyBudget(12, 4), "52 × 4.3 = 223.6");
+            Assert.AreEqual(10, cfg.ArmyBudget(1, 1));
+            Assert.AreEqual(65, cfg.ArmyBudget(12, 1));
+            Assert.AreEqual(280, cfg.ArmyBudget(12, 4), "65 × 4.3 = 279.5");
             Assert.AreEqual("jack_in_the_box", cfg.BossFor(6).Id);
             Assert.AreEqual("tin_general", cfg.BossFor(12).Id);
             Assert.IsNull(cfg.BossFor(5));

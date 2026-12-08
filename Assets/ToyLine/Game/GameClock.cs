@@ -3,7 +3,7 @@ namespace ToyLine.Game
     /// <summary>
     /// Turns frame time into Core ticks: one host tick (<see cref="LocalHost.Tick"/>, <see cref="Core.Net.NetHost.Tick"/>) per <c>1 / ticksPerSecond</c> s of game time
     /// (50 ms at 20 ticks/s). It counts game time (<c>Time.deltaTime</c>), so pause (time scale 0) stops it and
-    /// <see cref="ScreenRouter.GameSpeed"/> speeds it up. Outside Build nothing is counted.
+    /// <see cref="ScreenRouter.GameSpeed"/> speeds it up. Only Build and the fight tick; in the result nothing is counted.
     /// </summary>
     public sealed class GameClock
     {
@@ -27,6 +27,12 @@ namespace ToyLine.Game
             _step = 1.0 / ticksPerSecond;
         }
 
+        /// <summary>The phases that run on ticks: Build and the fight.</summary>
+        public static bool Ticks(Core.Phase phase)
+        {
+            return phase == Core.Phase.Build || phase == Core.Phase.Battle;
+        }
+
         /// <summary>Game time not yet turned into a tick, in seconds.</summary>
         public double Pending { get { return _pending; } }
 
@@ -34,14 +40,14 @@ namespace ToyLine.Game
         public int Advance(float dt)
         {
             var run = _run();
-            if (run == null || run.Phase != Core.Phase.Build)
+            if (run == null || !Ticks(run.Phase))
             {
                 _pending = 0;
                 return 0;
             }
             _pending += dt;
             int ticks = 0;
-            while (_pending >= _step && run.Phase == Core.Phase.Build)
+            while (_pending >= _step && Ticks(run.Phase))
             {
                 if (ticks == MaxTicksPerFrame)
                 {
@@ -52,7 +58,7 @@ namespace ToyLine.Game
                 _pending -= _step;
                 ticks++;
             }
-            if (run.Phase != Core.Phase.Build) _pending = 0;
+            if (!Ticks(run.Phase)) _pending = 0;
             return ticks;
         }
     }

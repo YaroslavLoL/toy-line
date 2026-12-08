@@ -8,8 +8,8 @@ using UnityEngine.UI;
 namespace ToyLine.Game
 {
     /// <summary>
-    /// The bar along the top of the round: round, springs, the Build timer or the battle state, toys against the limit,
-    /// the team's synergies, ×1/×2 during the battle, Ready / Continue and Pause.
+    /// The bar along the top of the round: round, springs, the Build timer or the fight's (the countdown, then the time
+    /// left), toys against the limit or the enemies still standing, the team's synergies, Ready / Continue and Pause.
     /// </summary>
     public sealed class HudView
     {
@@ -21,7 +21,7 @@ namespace ToyLine.Game
         private readonly TMP_Text _toys;
         private readonly TMP_Text _synergy;
 
-        public HudView(RectTransform parent, Action ready, Action next, Action<float> speed, Action pause)
+        public HudView(RectTransform parent, Action ready, Action next, Action pause)
         {
             Root = Ui.Panel(parent, "Hud", Ui.SurfaceDark, blocksClicks: true).rectTransform.Band(true, Height);
             var row = Ui.Row(Root, "Row", 24f, TextAnchor.MiddleLeft, new RectOffset(32, 24, 0, 0)).Stretch();
@@ -30,8 +30,6 @@ namespace ToyLine.Game
             _status = Ui.Label(row, "Status", "", Ui.Body, TextAlignmentOptions.MidlineLeft).Size(250f, 80f);
             _toys = Ui.Label(row, "Toys", "", Ui.Body, TextAlignmentOptions.MidlineLeft, Ui.TextDim).Size(150f, 80f);
             _synergy = Ui.Label(row, "Synergy", "", Ui.Small, TextAlignmentOptions.MidlineLeft, Ui.TextDim).Size(360f, 80f, flexibleWidth: 1f);
-            Speed1Button = Ui.Button(row, "Speed1", Strings.Get("hud.speed1"), () => speed(1f), new Vector2(84f, 60f));
-            Speed2Button = Ui.Button(row, "Speed2", Strings.Get("hud.speed2"), () => speed(2f), new Vector2(150f, 60f));
             ReadyButton = Ui.Button(row, "Ready", Strings.Get("hud.ready"), ready, new Vector2(230f, 64f), Ui.Primary);
             ContinueButton = Ui.Button(row, "Continue", Strings.Get("hud.continue"), next, new Vector2(230f, 64f), Ui.Primary);
             PauseButton = Ui.Button(row, "Pause", Strings.Get("hud.pause"), pause, new Vector2(200f, 60f), fontSize: Ui.Small + 2f);
@@ -41,8 +39,6 @@ namespace ToyLine.Game
         public Button ReadyButton { get; private set; }
         public Button ContinueButton { get; private set; }
         public Button PauseButton { get; private set; }
-        public Button Speed1Button { get; private set; }
-        public Button Speed2Button { get; private set; }
         public string RoundText { get { return _round.text; } }
         public string SpringsText { get { return _springs.text; } }
         public string StatusText { get { return _status.text; } }
@@ -66,40 +62,63 @@ namespace ToyLine.Game
             Ui.LabelOf(ReadyButton).SetIfChanged(Strings.Get(ready ? "hud.unready" : "hud.ready"));
             ReadyButton.SetVisible(true);
             ContinueButton.SetVisible(false);
-            Speed1Button.SetVisible(false);
-            Speed2Button.SetVisible(false);
         }
 
         /// <summary>
-        /// Online battle: Continue and ×2 are votes, with the count ("Continue 2/3"); a button you have pressed stays
-        /// dim. ×2 plays only when everyone wants it, so there is no ×1 button.
+        /// The fight and its result. Online, Continue is a vote, with the count ("Continue 2/3"); once pressed it stays dim.
         /// </summary>
-        public void ShowBattle(RunSession run, BattleReplay replay, GameSession session)
-        {
-            ShowBattle(run, replay, session.Fast ? 2f : 1f);
-            Ui.LabelOf(ContinueButton).SetIfChanged(Strings.Format("hud.continue_votes", session.ContinueVotes, session.Voters));
-            ContinueButton.targetGraphic.color = session.VotedContinue ? Ui.ButtonColor : Ui.Primary;
-            Speed1Button.SetVisible(false);
-            Ui.LabelOf(Speed2Button).SetIfChanged(Strings.Format("hud.fast_votes", session.FastVotes, session.Voters));
-            Speed2Button.targetGraphic.color = session.VotedFast ? Ui.Primary : Ui.ButtonColor;
-        }
-
-        public void ShowBattle(RunSession run, BattleReplay replay, float speed)
+        public void ShowFight(RunSession run, GameSession session)
         {
             Common(run);
-            Ui.LabelOf(ContinueButton).SetIfChanged(Strings.Get("hud.continue"));
-            ContinueButton.targetGraphic.color = Ui.Primary;
-            Ui.LabelOf(Speed2Button).SetIfChanged(Strings.Get("hud.speed2"));
+            var fight = run.Fight;
+            int tps = run.Config.TicksPerSecond;
             _status.color = Ui.Text;
-            if (!replay.IsDone) _status.SetIfChanged(Strings.Get("hud.battle"));
-            else if (replay.Result.TeamWon) { _status.SetIfChanged(Strings.Get("hud.battle_won")); _status.color = Look.HpTeam; }
-            else { _status.SetIfChanged(Strings.Get("hud.battle_lost")); _status.color = Look.Enemy; }
+            if (run.Phase == Phase.Battle && fight != null)
+            {
+                if (fight.InCountdown)
+                {
+                    _status.SetIfChanged(Strings.Format("hud.countdown", (run.Config.Arena.CountdownTicks - fight.Tick + tps - 1) / tps));
+                }
+                else
+                {
+                    int left = Math.Max(0, run.Config.Arena.MaxTicks - fight.Tick);
+                    _status.SetIfChanged(Strings.Format(fight.InOvertime ? "hud.overtime" : "hud.fight", (left + tps - 1) / tps));
+                    if (fight.InOvertime || left <= 10 * tps) _status.color = Look.Enemy;
+                }
+            }
+            else if (fight != null && fight.Result != null && fight.Result.TeamWon)
+            {
+                _status.SetIfChanged(Strings.Get("hud.battle_won"));
+                _status.color = Look.HpTeam;
+            }
+            else
+            {
+                _status.SetIfChanged(Strings.Get("hud.battle_lost"));
+                _status.color = Look.Enemy;
+            }
+            _toys.SetIfChanged(Strings.Format("hud.enemies", EnemiesLeft(fight)));
+            bool result = run.Phase != Phase.Battle;
             ReadyButton.SetVisible(false);
-            ContinueButton.SetVisible(replay.IsDone);
-            Speed1Button.SetVisible(!replay.IsDone);
-            Speed2Button.SetVisible(!replay.IsDone);
-            Speed1Button.targetGraphic.color = speed < 1.5f ? Ui.Primary : Ui.ButtonColor;
-            Speed2Button.targetGraphic.color = speed >= 1.5f ? Ui.Primary : Ui.ButtonColor;
+            ContinueButton.SetVisible(result);
+            if (session.Online && !run.IsOver)
+            {
+                Ui.LabelOf(ContinueButton).SetIfChanged(Strings.Format("hud.continue_votes", session.ContinueVotes, session.Voters));
+                ContinueButton.targetGraphic.color = session.VotedContinue ? Ui.ButtonColor : Ui.Primary;
+            }
+            else
+            {
+                Ui.LabelOf(ContinueButton).SetIfChanged(Strings.Get("hud.continue"));
+                ContinueButton.targetGraphic.color = Ui.Primary;
+            }
+        }
+
+        private static int EnemiesLeft(ArenaSim fight)
+        {
+            int n = 0;
+            if (fight == null) return n;
+            foreach (var f in fight.Fighters)
+                if (f.Side == Side.Enemy && f.Hp > 0) n++;
+            return n;
         }
 
         private void Common(RunSession run)

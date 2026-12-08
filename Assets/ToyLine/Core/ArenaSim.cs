@@ -79,9 +79,27 @@ namespace ToyLine.Core
             return new ArenaUnit { Stats = stats, X = x, Y = y, Owner = owner, Hero = true, SourceId = -1, Label = "bare" };
         }
 
-        public static ArenaUnit FromEnemy(BattleUnit unit, int x, int y)
+        /// <summary>A boss: its numbers scaled for the player count (balance "army.bossScalePercent").</summary>
+        public static ArenaUnit FromBoss(BossConfig boss, int players, BalanceConfig cfg, int x, int y, int sourceId)
         {
-            return new ArenaUnit { Stats = unit.Stats, X = x, Y = y, SourceId = unit.SourceId, Label = unit.Label, Boss = unit.Boss };
+            var stats = new UnitStats
+            {
+                MaxHp = (boss.Hp * cfg.BossScalePercent(players) + 50) / 100,
+                Armor = boss.Armor,
+                Damage = (boss.Damage * cfg.BossScalePercent(players) + 50) / 100,
+                Range = boss.Range,
+                Interval = Math.Max(cfg.Battle.MinInterval, boss.Interval),
+                MoveTicks = boss.MoveTicks,
+                Kind = ToolKind.Attack,
+                Behavior = boss.Behavior,
+            };
+            return new ArenaUnit { Stats = stats, X = x, Y = y, SourceId = sourceId, Label = boss.Id, Boss = boss };
+        }
+
+        /// <summary>An enemy toy.</summary>
+        public static ArenaUnit FromEnemy(UnitStats stats, int x, int y, int sourceId, string label)
+        {
+            return new ArenaUnit { Stats = stats, X = x, Y = y, SourceId = sourceId, Label = label };
         }
     }
 
@@ -202,7 +220,8 @@ namespace ToyLine.Core
     /// map and intents give the same fight on every machine. Each tick: regen and recharges; every standing fighter
     /// decides (heroes from their player's intent, the rest from <see cref="ArenaAi"/>, all from the state at the start
     /// of the tick); moves in id order; overlapping bodies are pushed apart; blows and shots in id order (damage lands
-    /// at once); projectiles fly; downed heroes are wound up; then the end is checked.
+    /// at once); projectiles fly; downed heroes are wound up; then the end is checked. In overtime (from
+    /// arena.overtimeTicks) nobody heals or regenerates and hits grow every second, so a fight does not stall.
     /// </summary>
     public sealed class ArenaSim
     {
@@ -262,6 +281,17 @@ namespace ToyLine.Core
         public bool IsOver { get { return Result != null; } }
         public BattleResult Result { get; private set; }
         public bool InCountdown { get { return Tick < _a.CountdownTicks; } }
+        /// <summary>Overtime (arena.overtimeTicks): no healing or regen, and hits grow every second.</summary>
+        public bool InOvertime { get { return IsOvertime(Tick); } }
+
+        private bool IsOvertime(int tick) { return _a.OvertimeTicks > 0 && tick >= _a.OvertimeTicks; }
+
+        /// <summary>What a hit is worth at <paramref name="tick"/>, in percent: 100, plus overtimeRampPercent for each second of overtime begun.</summary>
+        public int DamagePercent(int tick)
+        {
+            if (!IsOvertime(tick)) return 100;
+            return 100 + _a.OvertimeRampPercent * ((tick - _a.OvertimeTicks) / _cfg.TicksPerSecond + 1);
+        }
 
         public IReadOnlyList<Fighter> Fighters { get { return _fighters; } }
         public IReadOnlyList<Projectile> Projectiles { get { return _projectiles; } }
@@ -316,7 +346,7 @@ namespace ToyLine.Core
                 if (!f.Standing) continue;
                 if (f.Cooldown > 0) f.Cooldown--;
                 if (f.DashCooldown > 0) f.DashCooldown--;
-                if (tick % b.RegenTicks == 0 && f.Stats.Regen > 0 && f.Hp < f.Stats.MaxHp)
+                if (tick % b.RegenTicks == 0 && f.Stats.Regen > 0 && f.Hp < f.Stats.MaxHp && !IsOvertime(tick))
                 {
                     int amount = Math.Min(f.Stats.Regen, f.Stats.MaxHp - f.Hp);
                     f.Hp += amount;
@@ -458,6 +488,7 @@ namespace ToyLine.Core
         {
             if (f.Stats.Kind == ToolKind.Heal)
             {
+                if (IsOvertime(tick)) return;
                 var patient = PatientNear(f, intent.AimX, intent.AimY);
                 if (patient == null) return;
                 int amount = Math.Min(f.Stats.Heal, patient.Stats.MaxHp - patient.Hp);
@@ -598,11 +629,20 @@ namespace ToyLine.Core
         private void FlyProjectiles(int tick)
         {
             const int SubStep = 100;
+            int maxRadius = Math.Max(_a.UnitRadius, _a.BossRadius) + _a.ProjectileRadius;
             for (int i = 0; i < _projectiles.Count; i++)
             {
                 var p = _projectiles[i];
                 int travel = Math.Min(p.Speed, p.Left);
                 bool done = false;
+                // Only fighters near this tick's flight can be hit (nobody moves while projectiles fly).
+                int endX = p.X + (int)((long)p.DirX * travel / 1000), endY = p.Y + (int)((long)p.DirY * travel / 1000);
+                int margin = maxRadius + 2 + travel / SubStep; // sub-steps round on their own
+                int minX = Math.Min(p.X, endX) - margin, maxX = Math.Max(p.X, endX) + margin;
+                int minY = Math.Min(p.Y, endY) - margin, maxY = Math.Max(p.Y, endY) + margin;
+                _hits.Clear();
+                foreach (var f in _fighters)
+                    if (f.Side != p.Side && f.X >= minX && f.X <= maxX && f.Y >= minY && f.Y <= maxY) _hits.Add(f);
                 while (travel > 0 && !done)
                 {
                     int step = Math.Min(SubStep, travel);
@@ -635,11 +675,12 @@ namespace ToyLine.Core
             }
         }
 
+        /// <summary>The fighter of <see cref="_hits"/> (the candidates, in id order) nearest the projectile within reach.</summary>
         private Fighter FirstHit(Projectile p)
         {
             Fighter best = null;
             long bestD = long.MaxValue;
-            foreach (var f in _fighters)
+            foreach (var f in _hits)
             {
                 if (!f.Standing || f.Side == p.Side || f.Dashing) continue;
                 long reach = f.Radius + _a.ProjectileRadius;
@@ -658,10 +699,12 @@ namespace ToyLine.Core
 
         // ---------------------------------------------------------------- damage, downed heroes
 
-        /// <summary>Armor applies (at least 1 gets through); a dashing fighter takes nothing.</summary>
+        /// <summary>Overtime grows the hit, then armor applies (at least 1 gets through); a dashing fighter takes nothing.</summary>
         internal void Damage(int source, Fighter target, int raw, int tick)
         {
             if (!target.Standing || target.Dashing) return;
+            int percent = DamagePercent(tick);
+            if (percent != 100) raw = (int)(((long)raw * percent + 50) / 100);
             int damage = Math.Max(1, raw - target.Stats.Armor);
             target.Hp -= damage;
             Emit(tick, ArenaEventType.Hit, source, target.Id, damage, target.X, target.Y);
@@ -800,37 +843,37 @@ namespace ToyLine.Core
         /// <summary>FNV-1a 64 of every fighter and projectile, the event count and the tick (and the winner once over).</summary>
         public ulong Checksum()
         {
-            ulong h = 14695981039346656037UL;
+            ulong h = Hash.Offset;
             foreach (var f in _fighters)
             {
-                h = BattleSim.Mix(h, f.Id);
-                h = BattleSim.Mix(h, f.Hp);
-                h = BattleSim.Mix(h, f.X);
-                h = BattleSim.Mix(h, f.Y);
-                h = BattleSim.Mix(h, f.FaceX);
-                h = BattleSim.Mix(h, f.FaceY);
-                h = BattleSim.Mix(h, f.Cooldown);
-                h = BattleSim.Mix(h, f.DashLeft);
-                h = BattleSim.Mix(h, f.DashCooldown);
-                h = BattleSim.Mix(h, f.WindProgress);
-                h = BattleSim.Mix(h, f.DownTicks);
-                h = BattleSim.Mix(h, f.Target);
-                h = BattleSim.Mix(h, f.RingLeft);
-                h = BattleSim.Mix(h, f.RingX);
-                h = BattleSim.Mix(h, f.RingY);
-                h = BattleSim.Mix(h, (f.Alive ? 1 : 0) | (f.Down ? 2 : 0) | (f.Ai ? 4 : 0));
+                h = Hash.Mix(h, f.Id);
+                h = Hash.Mix(h, f.Hp);
+                h = Hash.Mix(h, f.X);
+                h = Hash.Mix(h, f.Y);
+                h = Hash.Mix(h, f.FaceX);
+                h = Hash.Mix(h, f.FaceY);
+                h = Hash.Mix(h, f.Cooldown);
+                h = Hash.Mix(h, f.DashLeft);
+                h = Hash.Mix(h, f.DashCooldown);
+                h = Hash.Mix(h, f.WindProgress);
+                h = Hash.Mix(h, f.DownTicks);
+                h = Hash.Mix(h, f.Target);
+                h = Hash.Mix(h, f.RingLeft);
+                h = Hash.Mix(h, f.RingX);
+                h = Hash.Mix(h, f.RingY);
+                h = Hash.Mix(h, (f.Alive ? 1 : 0) | (f.Down ? 2 : 0) | (f.Ai ? 4 : 0));
             }
-            h = BattleSim.Mix(h, _projectiles.Count);
+            h = Hash.Mix(h, _projectiles.Count);
             foreach (var p in _projectiles)
             {
-                h = BattleSim.Mix(h, p.Id);
-                h = BattleSim.Mix(h, p.X);
-                h = BattleSim.Mix(h, p.Y);
-                h = BattleSim.Mix(h, p.Left);
+                h = Hash.Mix(h, p.Id);
+                h = Hash.Mix(h, p.X);
+                h = Hash.Mix(h, p.Y);
+                h = Hash.Mix(h, p.Left);
             }
-            h = BattleSim.Mix(h, _eventCount);
-            h = BattleSim.Mix(h, Tick);
-            if (Result != null) h = BattleSim.Mix(h, (int)Result.Winner);
+            h = Hash.Mix(h, _eventCount);
+            h = Hash.Mix(h, Tick);
+            if (Result != null) h = Hash.Mix(h, (int)Result.Winner);
             return h;
         }
 

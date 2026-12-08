@@ -6,10 +6,13 @@ namespace ToyLine.Core
         Place,
         Scrap,
         ScrapToy,
-        MoveToy,
         Ready,
         /// <summary>The player has left an online run (sent by the host only).</summary>
         Leave,
+        /// <summary>The AI drives the player's hero in fights from now on (bots, tests), or no longer does.</summary>
+        Autopilot,
+        /// <summary>In a fight: what the player's hero does from this tick on, until the next Intent.</summary>
+        Intent,
     }
 
     public enum PlaceTarget
@@ -19,8 +22,9 @@ namespace ToyLine.Core
     }
 
     /// <summary>
-    /// A player's action during Build. The only way players change a run, so a run is its seed plus its command log.
-    /// Plain fields so it serializes as is (host-authoritative replication in M1).
+    /// A player's action: in Build, and in a fight (<see cref="CommandType.Intent"/>). The only way players change a
+    /// run, so a run is its seed plus its command log. Plain fields so it serializes as is (host-authoritative
+    /// replication in M1).
     /// </summary>
     public sealed class Command
     {
@@ -34,13 +38,14 @@ namespace ToyLine.Core
         public int FramePlayer;
         /// <summary>Place on a frame: which of that player's frames.</summary>
         public int Frame;
-        /// <summary>Place on a toy, ScrapToy, MoveToy.</summary>
+        /// <summary>Place on a toy, ScrapToy.</summary>
         public int ToyId;
-        /// <summary>MoveToy: the target cell.</summary>
-        public int X;
-        public int Y;
         /// <summary>Ready: the new state.</summary>
         public bool Ready;
+        /// <summary>Autopilot: on or off.</summary>
+        public bool On;
+        /// <summary>Intent: the hero's new intent (null for every other command).</summary>
+        public Intent? Intent;
 
         public static Command Grab(int player, int instanceId)
         {
@@ -67,11 +72,6 @@ namespace ToyLine.Core
             return new Command { Type = CommandType.ScrapToy, Player = player, ToyId = toyId };
         }
 
-        public static Command MoveToy(int player, int toyId, int x, int y)
-        {
-            return new Command { Type = CommandType.MoveToy, Player = player, ToyId = toyId, X = x, Y = y };
-        }
-
         public static Command SetReady(int player, bool ready)
         {
             return new Command { Type = CommandType.Ready, Player = player, Ready = ready };
@@ -79,11 +79,21 @@ namespace ToyLine.Core
 
         /// <summary>
         /// The player left an online run: their hand is lost, their frames freeze, they no longer count for "everyone is
-        /// Ready", and their toys stay and fight. Only the host sends it, and only in Build.
+        /// Ready", their toys stay and fight and the AI drives their hero. Only the host sends it, in Build or a fight.
         /// </summary>
         public static Command Leave(int player)
         {
             return new Command { Type = CommandType.Leave, Player = player };
+        }
+
+        public static Command SetAutopilot(int player, bool on)
+        {
+            return new Command { Type = CommandType.Autopilot, Player = player, On = on };
+        }
+
+        public static Command Steer(int player, Intent intent)
+        {
+            return new Command { Type = CommandType.Intent, Player = player, Intent = intent };
         }
 
         public Command Clone()
@@ -102,8 +112,9 @@ namespace ToyLine.Core
                         : "P" + Player + " Place toy " + ToyId;
                 case CommandType.Scrap: return "P" + Player + " Scrap";
                 case CommandType.ScrapToy: return "P" + Player + " ScrapToy " + ToyId;
-                case CommandType.MoveToy: return "P" + Player + " MoveToy " + ToyId + " (" + X + "," + Y + ")";
                 case CommandType.Leave: return "P" + Player + " Leave";
+                case CommandType.Autopilot: return "P" + Player + " Autopilot " + On;
+                case CommandType.Intent: return "P" + Player + " Intent " + (Intent.HasValue ? Intent.Value.ToString() : "none");
                 default: return "P" + Player + " Ready " + Ready;
             }
         }
@@ -125,10 +136,14 @@ namespace ToyLine.Core
         public override string ToString() { return Accepted ? "Accepted" : "Rejected(" + Reason + ")"; }
     }
 
-    /// <summary>An accepted command and the moment it was applied: before the Tick() of that Build tick.</summary>
+    /// <summary>
+    /// An accepted command and the moment it was applied: before the Tick() of that tick of the phase (Build tick, or
+    /// fight tick in <see cref="Phase.Battle"/>).
+    /// </summary>
     public sealed class LoggedCommand
     {
         public int Round;
+        public Phase Phase;
         public int Tick;
         public Command Command;
     }

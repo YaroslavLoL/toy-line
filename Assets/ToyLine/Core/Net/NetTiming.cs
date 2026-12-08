@@ -9,10 +9,10 @@ namespace ToyLine.Core.Net
         /// <summary>A peer heard from for this long is gone (frozen machine, pulled cable).</summary>
         public const int TimeoutMs = 10000;
 
-        /// <summary>The host starts the next round this long after the battle would have ended at ×1, even if not everyone pressed Continue.</summary>
+        /// <summary>The host starts the next round this long after the fight ended, even if not everyone pressed Continue.</summary>
         public const int ContinueGraceMs = 15000;
 
-        /// <summary>Every this many Build ticks a <see cref="Step"/> carries the host's state hash (also on the tick that ends Build).</summary>
+        /// <summary>Every this many ticks a <see cref="Step"/> carries the host's state hash (also on the tick that ends Build or the fight).</summary>
         public const int HashEveryTicks = 20;
     }
 }

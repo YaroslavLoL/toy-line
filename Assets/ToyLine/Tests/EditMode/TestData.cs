@@ -79,6 +79,20 @@ namespace ToyLine.Core.Tests
             get { return _arenas ?? (_arenas = ArenaCatalog.FromJson(ReadText("arenas.json"), Config.Arena)); }
         }
 
+        private static Rules _rules;
+
+        /// <summary>The shipped parts, balance and maps together (shared; tests must not modify them).</summary>
+        public static Rules Rules
+        {
+            get { return _rules ?? (_rules = new Rules(Config, Catalog, Arenas)); }
+        }
+
+        /// <summary>The shipped parts and maps with another balance (a test's modified copy).</summary>
+        public static Rules RulesWith(BalanceConfig cfg)
+        {
+            return new Rules(cfg, Catalog, Arenas);
+        }
+
         /// <summary>
         /// Frozen copy of the brief's original parts (Fixtures/rules-parts.json). Rule tests (stats, battle) use it,
         /// so tuning the shipped data never changes what they check.
@@ -98,6 +112,20 @@ namespace ToyLine.Core.Tests
         public static BalanceConfig RulesConfig
         {
             get { return _rulesConfig ?? (_rulesConfig = NewRulesConfig()); }
+        }
+
+        private static ArenaCatalog _rulesArenas;
+
+        /// <summary>Frozen copy of the maps (Fixtures/rules-arenas.json), checked against the frozen balance.</summary>
+        public static ArenaCatalog RulesArenas
+        {
+            get { return _rulesArenas ?? (_rulesArenas = ArenaCatalog.FromJson(File.ReadAllText(Path.Combine(FixturesDir, "rules-arenas.json")), RulesConfig.Arena)); }
+        }
+
+        /// <summary>The frozen parts and maps with a frozen balance (a fresh copy unless given).</summary>
+        public static Rules FrozenRules(BalanceConfig cfg = null)
+        {
+            return new Rules(cfg ?? NewRulesConfig(), RulesCatalog, RulesArenas);
         }
 
         public static ToyBlueprint RulesToy(string head, string body, string tool, int headStars = 1, int bodyStars = 1, int toolStars = 1)

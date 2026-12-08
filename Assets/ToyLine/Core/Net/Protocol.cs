@@ -11,7 +11,7 @@ namespace ToyLine.Core.Net
     public static class Protocol
     {
         /// <summary>Bump on any change to the messages or to how a run is replicated: other versions are refused.</summary>
-        public const int Version = 1;
+        public const int Version = 2;
     }
 
     /// <summary>A message on the wire. Subclasses are plain fields only and are listed in <see cref="Wire"/>.</summary>
@@ -109,7 +109,7 @@ namespace ToyLine.Core.Net
 
     // ---------------------------------------------------------------- run
 
-    /// <summary>Client → host: a build command. <see cref="Seq"/> counts the client's commands, for the answer.</summary>
+    /// <summary>Client → host: a command (Build, or an intent in a fight). <see cref="Seq"/> counts the client's commands, for the answer.</summary>
     public sealed class Cmd : NetMessage
     {
         public int Seq;
@@ -125,19 +125,20 @@ namespace ToyLine.Core.Net
     }
 
     /// <summary>
-    /// Host → all, once per Build tick: the commands the host applied before tick <see cref="BuildTick"/> of round
-    /// <see cref="Round"/>, in order. The client applies them, then ticks. Every so often it carries the host's
-    /// <see cref="RunSession.StateHash"/> after the tick, so a client notices a divergence early.
+    /// Host → all, once per tick of Build and of the fight: the commands the host applied before tick <see cref="Tick"/>
+    /// of <see cref="Phase"/> in round <see cref="Round"/>, in order. The client applies them, then ticks. Every so often
+    /// it carries the host's <see cref="RunSession.StateHash"/> after the tick, so a client notices a divergence early.
     /// </summary>
     public sealed class Step : NetMessage
     {
         public int Round;
-        public int BuildTick;
+        public Phase Phase;
+        public int Tick;
         public List<Command> Commands;
         public ulong? HashAfter;
     }
 
-    /// <summary>Host → all: leave the battle of <see cref="Round"/> for the next round (or the end of the run).</summary>
+    /// <summary>Host → all: leave the result of <see cref="Round"/>'s fight for the next round.</summary>
     public sealed class Continue : NetMessage
     {
         public int Round;
@@ -146,10 +147,9 @@ namespace ToyLine.Core.Net
     public enum VoteKind
     {
         Continue,
-        Fast,
     }
 
-    /// <summary>Client → host: my vote for leaving the battle, or for ×2 playback.</summary>
+    /// <summary>Client → host: my vote for leaving the fight's result.</summary>
     public sealed class Vote : NetMessage
     {
         public VoteKind Kind;
@@ -161,7 +161,6 @@ namespace ToyLine.Core.Net
     {
         public int Round;
         public List<int> Continue;
-        public List<int> Fast;
         public int Voters;
     }
 
@@ -173,7 +172,7 @@ namespace ToyLine.Core.Net
 
     // ---------------------------------------------------------------- consistency
 
-    /// <summary>Client → host after each battle: the battle's checksum and the run's state hash.</summary>
+    /// <summary>Client → host after each fight: the fight's checksum and the run's state hash.</summary>
     public sealed class Checksum : NetMessage
     {
         public int Round;
@@ -185,7 +184,8 @@ namespace ToyLine.Core.Net
     public sealed class ResyncRequest : NetMessage
     {
         public int Round;
-        public int BuildTick;
+        public Phase Phase;
+        public int Tick;
     }
 
     /// <summary>Host → one client: the host's whole run (<c>RunSession.Snapshot</c>), to continue from.</summary>

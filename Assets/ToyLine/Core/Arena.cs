@@ -55,6 +55,12 @@ namespace ToyLine.Core
         /// <summary>The 3-2-1 at the start: nobody acts.</summary>
         public int CountdownTicks;
         public int MaxTicks;
+        /// <summary>
+        /// Overtime, so a fight of healers does not stall to the timeout: from this tick (countdown included; 0 = never)
+        /// nobody heals or regenerates, and every hit grows by OvertimeRampPercent for each second of overtime begun.
+        /// </summary>
+        public int OvertimeTicks;
+        public int OvertimeRampPercent;
         /// <summary>A ranged AI stops at this share of its reach.</summary>
         public int RangedStopPercent;
         public int JackRingRadius;
@@ -79,6 +85,8 @@ namespace ToyLine.Core
             if (WindReach < 1 || WindTicks < 1 || SelfWindTicks <= WindTicks) e.Add("arena: wind-up invalid");
             if (WindHpPercent < 1 || WindHpPercent > 100 || SelfWindHpPercent < 1 || SelfWindHpPercent > 100) e.Add("arena: wind-up HP invalid");
             if (CountdownTicks < 0 || MaxTicks <= CountdownTicks) e.Add("arena: countdown or maxTicks invalid");
+            if (OvertimeTicks < 0 || (OvertimeTicks > 0 && (OvertimeTicks < CountdownTicks || OvertimeTicks >= MaxTicks)) || OvertimeRampPercent < 0)
+                e.Add("arena: overtime invalid");
             if (RangedStopPercent < 1 || RangedStopPercent > 100) e.Add("arena.rangedStopPercent invalid");
             if (JackRingRadius < 1 || JackRingTicks < 1) e.Add("arena: Jack's ring invalid");
             if (BotWindRange < WindReach || BotWindSafe < 0) e.Add("arena: bot wind-up invalid");
@@ -171,7 +179,15 @@ namespace ToyLine.Core
         /// <summary>Whether a body of <paramref name="radius"/> can go straight from one point to the other without overlapping an obstacle (touching is fine).</summary>
         public bool LineClear(int x1, int y1, int x2, int y2, int radius)
         {
-            foreach (var o in Obstacles) if (!Geometry.SweepClear(o, x1, y1, x2, y2, radius)) return false;
+            int minX = Math.Min(x1, x2) - radius, maxX = Math.Max(x1, x2) + radius;
+            int minY = Math.Min(y1, y2) - radius, maxY = Math.Max(y1, y2) + radius;
+            for (int i = 0; i < Obstacles.Count; i++)
+            {
+                var o = Obstacles[i];
+                // Out of the swept box by at least the radius: nothing to check (touching is clear).
+                if (maxX <= o.MinX || minX >= o.MaxX || maxY <= o.MinY || minY >= o.MaxY) continue;
+                if (!Geometry.SweepClear(o, x1, y1, x2, y2, radius)) return false;
+            }
             return true;
         }
 
@@ -464,27 +480,19 @@ namespace ToyLine.Core
     /// <summary>Integer helpers for the fight: exact, the same on every machine.</summary>
     public static class IntMath
     {
+        /// <summary>⌊√long.MaxValue⌋: the largest root whose square fits in a long.</summary>
+        public const long MaxRoot = 3037000499L;
+
         /// <summary>⌊√n⌋ for n ≥ 0.</summary>
         public static long Sqrt(long n)
         {
             if (n < 0) throw new ArgumentOutOfRangeException("n");
             if (n < 2) return n;
-            long r = 0;
-            long bit = 1L << 62;
-            while (bit > n) bit >>= 2;
-            while (bit != 0)
-            {
-                if (n >= r + bit)
-                {
-                    n -= r + bit;
-                    r = (r >> 1) + bit;
-                }
-                else
-                {
-                    r >>= 1;
-                }
-                bit >>= 2;
-            }
+            // The double square root is only a guess; the integer checks make the answer exact on every machine. The
+            // guess is kept at or below MaxRoot, so neither square overflows.
+            long r = Math.Min((long)Math.Sqrt(n), MaxRoot);
+            while (r * r > n) r--;
+            while (r < MaxRoot && (r + 1) * (r + 1) <= n) r++;
             return r;
         }
     }

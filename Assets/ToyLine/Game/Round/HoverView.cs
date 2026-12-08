@@ -63,18 +63,17 @@ namespace ToyLine.Game
                 case BuildInput.TargetKind.Toy:
                 {
                     var toy = run.FindToy(target.Id);
-                    if (toy == null)
+                    var model = screen.Table.ToyModelOf(target.Id);
+                    if (toy == null || model == null)
                     {
                         outlined = false;
                         break;
                     }
-                    _world.Outline(_world.CellPoint(toy.X, toy.Y) + new Vector3(0f, 0.03f, 0f), new Vector2(0.98f, 0.98f), color);
+                    _world.Outline(model.transform.localPosition + new Vector3(0f, 0.03f, 0f), new Vector2(0.9f, 0.9f), color);
                     text = Look.Toy(toy.Parts);
+                    if (run.HeroOf(toy.Owner) == toy) text += "\n" + Dim(Strings.Get("unit.hero"));
                     break;
                 }
-                case BuildInput.TargetKind.Cell:
-                    _world.Outline(_world.CellPoint(target.X, target.Y) + new Vector3(0f, 0.03f, 0f), new Vector2(0.98f, 0.98f), color);
-                    break;
                 case BuildInput.TargetKind.Frame:
                 {
                     int seat = screen.Bench.SeatOf(target.Owner);

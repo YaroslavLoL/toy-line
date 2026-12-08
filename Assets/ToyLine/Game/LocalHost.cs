@@ -12,10 +12,10 @@ namespace ToyLine.Game
         /// <summary>The local player's index in the run (0 in solo).</summary>
         int LocalPlayer { get; }
 
-        /// <summary>A build action (grab, place, scrap, move, ready). A rejected command changes nothing.</summary>
+        /// <summary>A build action (grab, place, scrap, ready) or the hero's steering in a fight. A rejected command changes nothing.</summary>
         CommandResult Send(Command command);
 
-        /// <summary>The player has seen the battle and wants the next round.</summary>
+        /// <summary>The player has seen the fight's result and wants the next round.</summary>
         void Continue();
     }
 
@@ -34,21 +34,21 @@ namespace ToyLine.Game
 
         public void Continue()
         {
-            if (Run.Phase == Phase.Battle) Run.ContinueAfterBattle();
+            if (Run.Phase == Phase.Result) Run.ContinueAfterBattle();
         }
 
         /// <summary>
-        /// Raised in Build right before each Core tick: the moment a bot's or (in M1) a remote player's commands go in,
-        /// as in <see cref="BotRunner"/>. M0's PlayMode tests drive the player with a bot from here.
+        /// Raised in Build and in the fight right before each Core tick: the moment a bot's or (in M1) a remote
+        /// player's commands go in, as in <see cref="BotRunner"/>. PlayMode tests drive the player with a bot from here.
         /// </summary>
         public event Action BeforeTick;
 
-        /// <summary>One Core tick; does nothing outside Build.</summary>
+        /// <summary>One Core tick; does nothing outside Build and the fight.</summary>
         public void Tick()
         {
-            if (Run.Phase != Phase.Build) return;
+            if (!GameClock.Ticks(Run.Phase)) return;
             if (BeforeTick != null) BeforeTick();
-            if (Run.Phase == Phase.Build) Run.Tick();
+            if (GameClock.Ticks(Run.Phase)) Run.Tick();
         }
     }
 }

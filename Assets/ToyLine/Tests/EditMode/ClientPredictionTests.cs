@@ -54,7 +54,7 @@ namespace ToyLine.Core.Tests
 
         private static RunSession RunWithBelt(int parts)
         {
-            var run = new RunSession(42, 2, TestData.Config, TestData.Catalog);
+            var run = new RunSession(42, 2, TestData.Rules);
             while (run.Belt.Count < parts) run.Tick();
             return run;
         }

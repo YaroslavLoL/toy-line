@@ -12,9 +12,9 @@ namespace ToyLine.Game.Tests
 {
     /// <summary>
     /// M0-T8: the round screen. Mouse rules of Build through <see cref="BuildInput"/> at the screen points of the views,
-    /// one pass through a real (virtual) mouse, and the battle playback. Build tests run at game speed 0, so the belt
-    /// holds still and only the parts a test puts there are on it. M1.5-D3: the table is 3D, points are picked through
-    /// it, and every test runs at 1920×1080 and at 1280×800 (the camera renders into a texture of that size).
+    /// one pass through a real (virtual) mouse, and the live fight (M1.5-A4). Build tests run at game speed 0, so the
+    /// belt holds still and only the parts a test puts there are on it. M1.5-D3: the table is 3D, points are picked
+    /// through it, and every test runs at 1920×1080 and at 1280×800 (the camera renders into a texture of that size).
     /// </summary>
     [TestFixture(1920, 1080)]
     [TestFixture(1280, 800)]
@@ -50,6 +50,7 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(_width, Cam.pixelWidth);
             Assert.AreSame(_screen, _router.Active);
             Assert.AreEqual(0, Run.BuildTick, "Game speed 0: the clock stands");
+            Assert.IsTrue(Run.Players[0].Autopilot, "Until A5 the screen puts the hero on autopilot");
         }
 
         [TearDown]
@@ -78,6 +79,9 @@ namespace ToyLine.Game.Tests
         }
 
         private int _lastPart;
+
+        /// <summary>A point of the enemy's zone, where nothing of the player's stands.</summary>
+        private Vector2 EnemyZone { get { return _screen.Table.ArenaCenter(Run.Config.Arena.Width - 2000, Run.Config.Arena.Depth / 2, Cam); } }
 
         private Vector2 LastPart { get { return _screen.Belt.PartPoint(_lastPart, Cam); } }
 
@@ -112,7 +116,7 @@ namespace ToyLine.Game.Tests
         {
             yield return OnBelt("owl_head");
             _screen.Builder.Press(LastPart);
-            _screen.Builder.Release(_screen.Table.CellCenter(9, 3, Cam)); // the enemy half: nothing to drop on
+            _screen.Builder.Release(EnemyZone); // nothing to drop on
             Assert.AreEqual("owl_head", Run.Players[0].Hand.Def.Id, "Still in hand");
             Assert.AreEqual(BuildInput.DragKind.None, _screen.Builder.Dragging);
 
@@ -124,46 +128,64 @@ namespace ToyLine.Game.Tests
         [UnityTest]
         public IEnumerator ARefusedPlacementShakesAndKeepsThePart()
         {
-            yield return GrabAndDropOnFrame("saw", 0);
-            yield return OnBelt("hammer");
+            yield return GrabAndDropOnFrame("saw", 0, 3);
+            yield return OnBelt("saw");
             _screen.Builder.Press(LastPart);
             int logged = Run.Log.Count;
             _screen.Builder.Release(Frame(0));
             Assert.IsFalse(_screen.Builder.LastResult.Accepted);
-            Assert.AreEqual("slot taken", _screen.Builder.LastResult.Reason);
-            Assert.AreEqual("hammer", Run.Players[0].Hand.Def.Id, "The part goes back to the hand");
+            Assert.AreEqual("too many stars", _screen.Builder.LastResult.Reason);
+            Assert.AreEqual("saw", Run.Players[0].Hand.Def.Id, "The part goes back to the hand");
             Assert.IsTrue(_screen.Hand.IsShaking);
             Assert.AreEqual(logged, Run.Log.Count, "A refusal changes nothing");
         }
 
         [UnityTest]
-        public IEnumerator AFullFrameBecomesAToyThatCanBeMovedMergedAndScrapped()
+        public IEnumerator AnotherPartDroppedOnYourFrameSwapsWithTheOneThere()
+        {
+            yield return GrabAndDropOnFrame("saw", 0, 2);
+            yield return OnBelt("hammer");
+            _screen.Builder.Press(LastPart);
+            _screen.Builder.Release(Frame(0));
+            Assert.IsTrue(_screen.Builder.LastResult.Accepted, _screen.Builder.LastResult.ToString());
+            Assert.AreEqual("hammer", Run.Players[0].Frames[0].Tool.Def.Id);
+            Assert.AreEqual("saw*2", Run.Players[0].Hand.ToString(), "The old part comes to hand");
+            yield return null;
+            Assert.IsTrue(_screen.Hand.HoldsPart);
+        }
+
+        [UnityTest]
+        public IEnumerator AFullFrameBecomesAToyInFormationThatCanBeMergedAndScrapped()
         {
             yield return GrabAndDropOnFrame("knight_helmet", 0);
             yield return GrabAndDropOnFrame("tin_can", 0);
             yield return GrabAndDropOnFrame("saw", 0);
             Assert.AreEqual(1, Run.Toys.Count, "The full frame became a toy");
             var toy = Run.Toys[0];
-            Assert.AreEqual(5, toy.X, "First free cell: column 5, top");
-            Assert.AreEqual(0, toy.Y);
+            var spot = Run.Lineup()[0];
+            Assert.AreSame(toy, spot.Toy, "The first toy is the hero, in front");
             yield return null;
             Assert.AreEqual(1, _screen.Table.ToysShown);
-            Assert.IsTrue(_screen.Table.ShowsToy(toy.ToyId));
-
-            _screen.Builder.Press(_screen.Table.CellCenter(5, 0, Cam));
-            Assert.AreEqual(BuildInput.DragKind.Toy, _screen.Builder.Dragging);
-            yield return null;
-            Assert.IsFalse(_screen.Table.ShowsToy(toy.ToyId), "The dragged toy leaves its cell");
-            _screen.Builder.Release(_screen.Table.CellCenter(2, 4, Cam));
-            Assert.AreEqual(2, toy.X);
-            Assert.AreEqual(4, toy.Y);
+            var model = _screen.Table.ToyModelOf(toy.ToyId);
+            Assert.Less(Vector3.Distance(_screen.Table.ArenaPoint(spot.X, spot.Y), model.transform.localPosition), 0.001f, "At its spot");
+            var at = _screen.Table.ArenaCenter(spot.X, spot.Y, Cam);
 
             yield return OnBelt("saw");
             _screen.Builder.Press(LastPart);
-            _screen.Builder.Release(_screen.Table.CellCenter(2, 4, Cam));
+            _screen.Builder.Release(at);
             Assert.AreEqual(2, toy.Parts.Tool.Stars, "Dropping a matching part on a toy merges it");
 
-            _screen.Builder.Press(_screen.Table.CellCenter(2, 4, Cam));
+            int logged = Run.Log.Count;
+            _screen.Builder.Press(at);
+            Assert.AreEqual(BuildInput.DragKind.Toy, _screen.Builder.Dragging);
+            yield return null;
+            Assert.IsFalse(_screen.Table.ShowsToy(toy.ToyId), "The dragged toy is in the hand");
+            _screen.Builder.Release(EnemyZone);
+            Assert.AreEqual(logged, Run.Log.Count, "Toys are not moved: let go elsewhere, it goes back");
+            yield return null;
+            Assert.IsTrue(_screen.Table.ShowsToy(toy.ToyId));
+
+            _screen.Builder.Press(at);
             _screen.Builder.Release(Bin);
             Assert.AreEqual(0, Run.Toys.Count, "A toy dropped on the bin is scrapped");
             yield return null;
@@ -173,9 +195,10 @@ namespace ToyLine.Game.Tests
         [UnityTest]
         public IEnumerator RightClickPingsWithoutACommand()
         {
-            _screen.Ping(_screen.Table.CellCenter(3, 3, Cam));
+            int logged = Run.Log.Count;
+            _screen.Ping(_screen.Table.ArenaCenter(4000, 3000, Cam));
             Assert.AreEqual(1, _screen.Hand.Pings);
-            Assert.AreEqual(0, Run.Log.Count);
+            Assert.AreEqual(logged, Run.Log.Count);
             for (float t = 0f; t < HandView.PingSeconds + 0.2f; t += Time.unscaledDeltaTime) yield return null;
             Assert.AreEqual(0, _screen.Hand.Pings, "The ping fades");
         }
@@ -210,7 +233,7 @@ namespace ToyLine.Game.Tests
         }
 
         [UnityTest]
-        public IEnumerator TheBattlePlaysBackAtTwoSpeedsAndMatchesCore()
+        public IEnumerator TheFightPlaysLive_AndTheResultWaitsForContinue()
         {
             yield return GrabAndDropOnFrame("bear_head", 0, 3);
             yield return GrabAndDropOnFrame("plush_belly", 0, 3);
@@ -222,28 +245,29 @@ namespace ToyLine.Game.Tests
             float deadline = Time.realtimeSinceStartup + 20f;
             while (Run.Phase == Phase.Build && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.AreEqual(Phase.Battle, Run.Phase);
-            yield return null;
-            var replay = _screen.Replay;
-            Assert.IsNotNull(replay, "The screen plays the battle");
-            Assert.AreEqual(replay.Units.Count, _screen.Table.UnitTiles);
-            Assert.AreEqual(0, _screen.Table.ToysShown, "Build tiles are hidden during the battle");
-            Assert.IsFalse(_screen.Hud.ContinueButton.gameObject.activeSelf, "Continue only after the battle");
-
             _router.GameSpeed = 1f;
-            _screen.Hud.Speed2Button.onClick.Invoke();
-            Assert.AreEqual(2f, _screen.BattleSpeed);
-            int before = replay.Tick;
-            yield return new WaitForSeconds(0.5f);
-            Assert.Greater(replay.Tick - before, 14, "×2 plays ~40 ticks per second");
-
-            _screen.FinishBattle();
-            Assert.IsTrue(replay.IsDone);
-            Assert.AreEqual(Run.LastBattle.Result.Checksum, replay.Checksum(), "The screen showed the battle Core computed");
-            for (int i = 0; i < replay.Units.Count; i++)
-                if (!replay.Units[i].Alive) Assert.IsFalse(_screen.Table.IsUnitVisible(i), "Dead units fell off the table");
             yield return null;
+            var fight = Run.Fight;
+            Assert.AreEqual(fight.Fighters.Count, _screen.Table.UnitTiles, "A tile per fighter");
+            Assert.AreEqual(0, _screen.Table.ToysShown, "Build models are hidden during the fight");
+            Assert.IsFalse(_screen.Hud.ContinueButton.gameObject.activeSelf, "Continue only after the fight");
+            Assert.IsTrue(fight.HeroOf(0).Ai, "The hero is on autopilot");
+
+            int before = fight.Tick;
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(fight.Tick - before, Is.InRange(6, 14), "The fight runs at 20 ticks a second");
+            StringAssert.StartsWith(fight.InCountdown ? "Get ready" : "Fight", _screen.Hud.StatusText);
+
+            _router.GameSpeed = 20f;
+            deadline = Time.realtimeSinceStartup + 30f;
+            while (Run.Phase == Phase.Battle && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(Phase.Result, Run.Phase);
+            yield return null;
+            foreach (var f in fight.Fighters)
+                if (f.Hp <= 0 && !f.Down) Assert.IsFalse(_screen.Table.IsUnitVisible(f.Id), "The fallen fell off the table");
             Assert.IsTrue(_screen.Hud.ContinueButton.gameObject.activeSelf);
             StringAssert.StartsWith("Battle ", _screen.Hud.StatusText);
+            Assert.AreEqual(fight.Fighters.Count, _screen.Table.UnitTiles, "The result stays on the table");
 
             _screen.Hud.ContinueButton.onClick.Invoke();
             yield return null;
@@ -260,13 +284,13 @@ namespace ToyLine.Game.Tests
             float scale = Mathf.Sqrt(_width / 1920f * (_height / 1080f));
             float hudBottom = _height - HudView.Height * scale;
             var world = _screen.World;
-            int last = Run.Config.Board.Columns - 1, bottom = Run.Config.Board.Rows - 1;
+            var a = Run.Config.Arena;
             var points = new List<Vector3>
             {
-                world.CellPoint(0, 0) + new Vector3(-0.5f, 1f, 0.5f), // the far corners, as high as a toy
-                world.CellPoint(last, 0) + new Vector3(0.5f, 1f, 0.5f),
-                world.CellPoint(0, bottom) + new Vector3(-0.5f, 0f, -0.5f),
-                world.CellPoint(last, bottom) + new Vector3(0.5f, 0f, -0.5f),
+                world.ArenaPoint(0, a.Depth) + new Vector3(0f, 1f, 0f), // the far corners, as high as a toy
+                world.ArenaPoint(a.Width, a.Depth) + new Vector3(0f, 1f, 0f),
+                world.ArenaPoint(0, 0),
+                world.ArenaPoint(a.Width, 0),
                 world.HopperPoint,
                 world.BeltPoint(1f),
                 world.BinVolume.min,
@@ -283,35 +307,36 @@ namespace ToyLine.Game.Tests
                 Assert.That(v.x, Is.InRange(0f, _width), p + " is across the screen");
                 Assert.That(v.y, Is.InRange(0f, hudBottom), p + " is under the HUD");
             }
-            float cell = Vector2.Distance(_screen.Table.CellCenter(5, 3, Cam), _screen.Table.CellCenter(6, 3, Cam));
-            Assert.Greater(cell, 80f * _height / 1080f, "A cell in the middle of the board is wide enough to read");
+            int mid = a.Depth / 2;
+            float step = Vector2.Distance(_screen.Table.ArenaCenter(a.Width / 2, mid, Cam), _screen.Table.ArenaCenter(a.Width / 2 + Formation.Step, mid, Cam));
+            Assert.Greater(step, 64f * _height / 1080f, "Toys a formation step apart in the middle of the arena are far enough apart to read");
         }
 
         [UnityTest]
-        public IEnumerator PointingAtAToysHead_PicksTheToy_NotTheCellBehindIt()
+        public IEnumerator PointingAtAToysHead_PicksTheToy_NotTheTableBehindIt()
         {
             yield return GrabAndDropOnFrame("knight_helmet", 0);
             yield return GrabAndDropOnFrame("tin_can", 0);
             yield return GrabAndDropOnFrame("saw", 0);
             var toy = Run.Toys[0];
-            Assert.IsTrue(Run.Apply(Command.MoveToy(0, toy.ToyId, 2, 4)).Accepted);
+            var spot = Run.Lineup()[0];
             yield return null;
             var model = _screen.Table.ToyModelOf(toy.ToyId);
-            Assert.IsNotNull(model, "The toy stands on the board");
-            Assert.Less(Vector3.Distance(_screen.Table.CellPoint(2, 4), model.transform.position), 0.001f, "In its cell");
+            Assert.IsNotNull(model, "The toy stands on the arena");
             var b = ToyKit.Bounds(model);
             Vector2 head = Cam.WorldToScreenPoint(new Vector3(b.center.x, b.max.y - 0.04f, b.center.z));
             int x, y;
-            Assert.IsTrue(_screen.Table.CellAt(head, Cam, out x, out y));
-            Assert.Less(y, 4, "On the table, the head is over a row further back");
+            Assert.IsTrue(_screen.Table.ArenaAt(head, Cam, out x, out y));
+            Assert.Greater(y, spot.Y + 300, "On the table, the head is over a point further back");
             Assert.AreEqual(toy.ToyId, _screen.Builder.ToyUnder(head));
 
+            int logged = Run.Log.Count;
             _screen.Builder.Press(head);
             Assert.AreEqual(BuildInput.DragKind.Toy, _screen.Builder.Dragging);
             Assert.AreEqual(toy.ToyId, _screen.Builder.DraggedToy);
             _screen.Builder.Release(head);
-            Assert.AreEqual(2, toy.X, "A click is not a move");
-            Assert.AreEqual(4, toy.Y);
+            Assert.AreEqual(logged, Run.Log.Count, "A click on a toy does nothing");
+            Assert.AreEqual(1, Run.Toys.Count);
         }
 
         [UnityTest]
@@ -343,8 +368,8 @@ namespace ToyLine.Game.Tests
             StringAssert.Contains("Tool", _screen.Hover.Text);
             StringAssert.Contains("Plush", _screen.Hover.Text);
 
-            Assert.AreEqual(BuildInput.TargetKind.None, _screen.Builder.TargetAt(_screen.Table.CellCenter(9, 3, Cam)).Kind, "An empty cell of the enemy half");
-            _screen.Hover.Show(_screen.Builder.TargetAt(_screen.Table.CellCenter(9, 3, Cam)), _screen, Run, Vector2.zero, Look.Player);
+            Assert.AreEqual(BuildInput.TargetKind.None, _screen.Builder.TargetAt(EnemyZone).Kind, "The enemy's empty zone");
+            _screen.Hover.Show(_screen.Builder.TargetAt(EnemyZone), _screen, Run, Vector2.zero, Look.Player);
             Assert.IsFalse(_screen.Hover.Outlined);
             Assert.AreEqual("", _screen.Hover.Text);
         }

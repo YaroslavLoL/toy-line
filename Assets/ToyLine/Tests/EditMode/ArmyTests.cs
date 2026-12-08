@@ -13,8 +13,15 @@ namespace ToyLine.Core.Tests
             return ArmyGenerator.Generate(round, players, Config, Catalog, ref rng);
         }
 
+        private static int Cap(int round, int players, bool boss)
+        {
+            int cap = (Config.ToyLimitAt(round) * players * Config.Army.ToyCapPercent + 50) / 100;
+            int cells = Formation.EnemyColumns(Config.Arena) * Formation.EnemyRows(Config.Arena) - (boss ? 1 : 0);
+            return System.Math.Min(cap, cells);
+        }
+
         [Test]
-        public void BudgetIsSpentExactly()
+        public void BudgetIsSpentExactly_UnlessTheArmyIsFull()
         {
             for (int players = 1; players <= 4; players++)
             {
@@ -23,8 +30,11 @@ namespace ToyLine.Core.Tests
                     for (ulong seed = 1; seed <= 20; seed++)
                     {
                         var army = Gen(round, players, seed);
-                        Assert.AreEqual(army.Budget, army.Spent, "round " + round + ", players " + players);
                         Assert.AreEqual(army.Spent, army.Toys.Sum(t => t.StarCost));
+                        if (army.Spent == army.Budget) continue;
+                        // Only a full army leaves stars: as many toys as it may field, each ★3 throughout.
+                        Assert.AreEqual(Cap(round, players, army.Boss != null), army.Toys.Count, "round " + round + ", players " + players);
+                        Assert.IsTrue(army.Toys.All(t => t.StarCost == 9), "round " + round + ", players " + players);
                     }
                 }
             }
@@ -38,7 +48,7 @@ namespace ToyLine.Core.Tests
                 for (int round = 1; round <= Config.Rounds; round++)
                 {
                     var army = Gen(round, players, (ulong)(round * 10 + players));
-                    Assert.LessOrEqual(army.Toys.Count, Config.ToyLimitAt(round) * players);
+                    Assert.LessOrEqual(army.Toys.Count, Cap(round, players, army.Boss != null));
                     Assert.IsTrue(army.Toys.All(t => t.Head.Stars <= 3 && t.Body.Stars <= 3 && t.Tool.Stars <= 3));
                     Assert.IsTrue(army.Toys.All(t => t.Head.Stars >= 1 && t.Body.Stars >= 1 && t.Tool.Stars >= 1));
                 }
@@ -51,7 +61,7 @@ namespace ToyLine.Core.Tests
             var army = Gen(1, 1, 3);
             int budget = Config.ArmyBudget(1, 1);
             Assert.AreEqual(budget, army.Budget);
-            Assert.AreEqual(System.Math.Min(budget / 3, Config.ToyLimitAt(1)), army.Toys.Count, "★1 toys first, while 3 stars are left");
+            Assert.AreEqual(System.Math.Min(budget / 3, Cap(1, 1, false)), army.Toys.Count, "★1 toys first, while 3 stars are left");
             Assert.AreEqual(budget, army.Toys.Sum(t => t.StarCost));
             Assert.IsNull(army.Boss);
         }
@@ -105,8 +115,11 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual((Config.ArmyBudget(6, 2) * 50 + 50) / 100, jack.Budget);
             var bossUnit = jack.Units[0];
             Assert.AreEqual(ArmyGenerator.BossSourceId, bossUnit.SourceId);
-            Assert.AreEqual(Config.Board.TeamColumns, bossUnit.X);
-            Assert.AreEqual(3, bossUnit.Y);
+            Assert.AreEqual(0, jack.Spots[0].Column, "the boss leads the front column");
+            Assert.AreEqual(Formation.EnemyRows(Config.Arena) / 2, jack.Spots[0].Row, "in its middle");
+            Assert.AreEqual(Config.Arena.Width - Config.Arena.EnemyZone + System.Math.Max(Formation.FrontInset, Config.Arena.BossRadius), bossUnit.X,
+                "in front, with its whole body in the enemy's zone");
+            Assert.AreEqual(Config.Arena.Depth / 2, bossUnit.Y);
             var boss = Config.BossFor(6);
             Assert.AreEqual((boss.Hp * Config.BossScalePercent(2) + 50) / 100, bossUnit.Stats.MaxHp, "boss HP × the 2-player boss scale");
             Assert.AreEqual((boss.Damage * Config.BossScalePercent(2) + 50) / 100, bossUnit.Stats.Damage, "boss damage × the 2-player boss scale");
@@ -118,17 +131,24 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
-        public void FormationFillsTheEnemyHalfFrontFirst()
+        public void FormationFillsTheEnemyZoneFrontFirst()
         {
+            var a = Config.Arena;
             for (ulong seed = 1; seed <= 20; seed++)
             {
                 var army = Gen(12, 4, seed);
+                Assert.AreEqual(army.Units.Count, army.Spots.Count);
                 var cells = new HashSet<int>();
-                foreach (var u in army.Units)
+                for (int i = 0; i < army.Units.Count; i++)
                 {
-                    Assert.That(u.X, Is.InRange(Config.Board.TeamColumns, Config.Board.Columns - 1));
-                    Assert.That(u.Y, Is.InRange(0, Config.Board.Rows - 1));
-                    Assert.IsTrue(cells.Add(u.X * 100 + u.Y), "two units on one cell");
+                    var u = army.Units[i];
+                    var spot = army.Spots[i];
+                    Assert.AreEqual(spot.X, u.X);
+                    Assert.AreEqual(spot.Y, u.Y);
+                    int radius = u.Boss != null ? a.BossRadius : a.UnitRadius;
+                    Assert.That(u.X, Is.InRange(a.Width - a.EnemyZone + radius, a.Width - radius), "inside the enemy's zone");
+                    Assert.That(u.Y, Is.InRange(radius, a.Depth - radius));
+                    Assert.IsTrue(cells.Add(spot.Column * 100 + spot.Row), "two units on one spot");
                 }
                 var toys = army.Units.Where(u => u.Boss == null).ToList();
                 for (int i = 1; i < toys.Count; i++)
@@ -143,12 +163,13 @@ namespace ToyLine.Core.Tests
             {
                 var army = Gen(12, 4, seed);
                 var other = Gen(12, 4, seed + 100);
-                // Mirror the other army onto the team half.
-                var team = other.Units.Select(u => new BattleUnit
+                // Mirror the other army into the team's zone.
+                var team = other.Units.Select(u => new ArenaUnit
                 {
-                    Stats = u.Stats, X = Config.Board.Columns - 1 - u.X, Y = u.Y, SourceId = u.SourceId, Label = u.Label, Boss = u.Boss,
+                    Stats = u.Stats, X = Config.Arena.Width - u.X, Y = u.Y, Owner = -1, SourceId = u.SourceId, Label = u.Label, Boss = u.Boss,
                 }).ToList();
-                var result = BattleSim.Run(team, army.Units, Config);
+                var sim = new ArenaSim(Config, TestData.Arenas.For(seed, 12, true), team, army.Units);
+                var result = sim.RunWithAi();
                 Assert.Greater(result.Ticks, 0);
             }
         }

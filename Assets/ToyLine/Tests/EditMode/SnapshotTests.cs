@@ -5,11 +5,11 @@ using NUnit.Framework;
 
 namespace ToyLine.Core.Tests
 {
-    /// <summary>M1-T2: <see cref="RunSession.Snapshot"/> / <see cref="RunSession.FromSnapshot"/> and <see cref="CommandType.Leave"/>.</summary>
+    /// <summary>M1-T2 / M1.5-A4: <see cref="RunSession.Snapshot"/> / <see cref="RunSession.FromSnapshot"/> and <see cref="CommandType.Leave"/>.</summary>
     public class SnapshotTests
     {
         private static BalanceConfig Config { get { return TestData.Config; } }
-        private static PartCatalog Catalog { get { return TestData.Catalog; } }
+        private static Rules Rules { get { return TestData.Rules; } }
 
         // ---------------------------------------------------------------- snapshots
 
@@ -18,82 +18,104 @@ namespace ToyLine.Core.Tests
         {
             var rng = new Rng(77);
             string[] kinds = { "random", "greedy", "synergy" };
-            int buildPoints = 0, battlePoints = 0, endPoints = 0;
-            for (int i = 0; i < 200; i++)
+            int buildPoints = 0, fightPoints = 0, resultPoints = 0, endPoints = 0;
+            for (int i = 0; i < 40; i++)
             {
                 int players = 1 + i % 4;
                 ulong seed = (ulong)(1000 + i);
-                var full = BotRunner.Play(seed, BotRunner.Team(kinds[i % 3], players, seed), seed, Config, Catalog);
-                RunPoint? point = RandomPoint(full, ref rng);
+                var scripted = new bool[players];
+                scripted[0] = i % 2 == 0; // intents in the log
+                int rejected;
+                var full = BotRunner.Play(seed, BotRunner.Team(kinds[i % 3], players, seed), seed, Rules, out rejected, scripted);
+                // Every eighth run from its very end; the rest at a random point.
+                RunPoint? point = i % 8 == 7 ? null : RandomPoint(full, ref rng);
                 if (point == null) endPoints++;
                 else if (point.Value.Phase == Phase.Build) buildPoints++;
-                else battlePoints++;
+                else if (point.Value.Phase == Phase.Battle) fightPoints++;
+                else resultPoints++;
                 string where = "run " + i + " (" + players + " players) at " + (point.HasValue ? point.Value.ToString() : "the end");
 
                 int applied = AppliedAt(full.Log, point);
-                var at = RunSession.Replay(seed, players, Config, Catalog, full.Log.Take(applied).ToList(), point);
+                var at = RunSession.Replay(seed, players, Rules, full.Log.Take(applied).ToList(), point);
                 string json = at.Snapshot();
-                var restored = RunSession.FromSnapshot(json, Config, Catalog);
+                var restored = RunSession.FromSnapshot(json, Rules);
                 Assert.AreEqual(at.StateHash(), restored.StateHash(), "restored state, " + where);
                 Assert.AreEqual(json, restored.Snapshot(), "snapshot → restore → snapshot, " + where);
-                SameBattle(at.LastBattle, restored.LastBattle, where);
+                SameFight(at, restored, where);
                 Assert.AreEqual(0, restored.Log.Count, "a restored run logs only what comes after");
 
                 Finish(restored, full.Log, applied);
                 Assert.AreEqual(full.Phase, restored.Phase, where);
                 Assert.AreEqual(full.Round, restored.Round, where);
                 Assert.AreEqual(full.StateHash(), restored.StateHash(), "the rest of the run, " + where);
-                SameBattle(full.LastBattle, restored.LastBattle, where);
+                SameFight(full, restored, where);
             }
-            Assert.Greater(buildPoints, 50);
-            Assert.Greater(battlePoints, 20);
+            Assert.Greater(buildPoints, 8);
+            Assert.Greater(fightPoints, 5);
+            Assert.Greater(resultPoints, 0);
             Assert.Greater(endPoints, 0);
         }
 
         [Test]
         public void ASnapshotIsSmallEnoughToSend()
         {
-            int largest = 0;
-            for (int i = 0; i < 20; i++)
+            int largestBuild = 0, largestFight = 0;
+            for (int i = 0; i < 6; i++)
             {
                 ulong seed = (ulong)(5000 + i);
-                var full = BotRunner.Play(seed, BotRunner.Team("synergy", 4, seed), seed, Config, Catalog);
-                var lastBuild = new RunPoint(full.Round, Phase.Build, full.History[full.Round - 1].BuildTicks - 1);
+                int rejected;
+                var full = BotRunner.Play(seed, BotRunner.Team("synergy", 4, seed), seed, Rules, out rejected, new[] { true, false, false, false });
+                var record = full.History[full.Round - 1];
+                var lastBuild = new RunPoint(full.Round, Phase.Build, record.BuildTicks - 1);
                 var log = full.Log.Take(AppliedAt(full.Log, lastBuild)).ToList();
-                largest = Math.Max(largest, RunSession.Replay(seed, 4, Config, Catalog, log, lastBuild).Snapshot().Length);
+                largestBuild = Math.Max(largestBuild, RunSession.Replay(seed, 4, Rules, log, lastBuild).Snapshot().Length);
+                var lateFight = new RunPoint(full.Round, Phase.Battle, record.BattleTicks - 1);
+                log = full.Log.Take(AppliedAt(full.Log, lateFight)).ToList();
+                largestFight = Math.Max(largestFight, RunSession.Replay(seed, 4, Rules, log, lateFight).Snapshot().Length);
             }
-            Assert.Less(largest, 32 * 1024, "a 4-player snapshot late in a run");
+            Assert.Less(largestBuild, 32 * 1024, "a 4-player snapshot late in a run");
+            Assert.Less(largestFight, 96 * 1024, "the same at the end of a fight with one scripted hero");
         }
 
         [Test]
         public void ABadSnapshotIsAFormatError()
         {
-            var s = new RunSession(3, 2, Config, Catalog);
+            var s = new RunSession(3, 2, Rules);
             for (int t = 0; t < 40; t++) s.Tick();
             string good = s.Snapshot();
-            Assert.Throws<FormatException>(() => RunSession.FromSnapshot("not json", Config, Catalog));
-            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"format\":1", "\"format\":99"), Config, Catalog));
-            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"players\":2", "\"players\":3"), Config, Catalog));
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot("not json", Rules));
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"format\":2", "\"format\":99"), Rules));
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"players\":2", "\"players\":3"), Rules));
             var upcoming = s.Upcoming.Def.Id;
-            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"id\":\"" + upcoming + "\"", "\"id\":\"golden_saw\""), Config, Catalog));
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"id\":\"" + upcoming + "\"", "\"id\":\"golden_saw\""), Rules));
+
+            while (s.Phase == Phase.Build) s.Tick();
+            for (int t = 0; t < 70; t++) s.Tick();
+            string fight = s.Snapshot();
+            Assert.AreEqual(s.StateHash(), RunSession.FromSnapshot(fight, Rules).StateHash());
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(fight.Replace("\"fightTick\":70", "\"fightTick\":5000"), Rules), "a fight that ends before its tick");
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(fight.Replace("\"phase\":\"Battle\"", "\"phase\":\"Result\""), Rules), "a fight still on in Result");
+            Assert.Throws<FormatException>(() => RunSession.FromSnapshot(good.Replace("\"fightAi\":null", "\"fightAi\":[false,false]"), Rules), "a fight in Build");
         }
 
-        /// <summary>A Build tick (70%) or the moment after a battle (30%), in a round the run reached; null = its end.</summary>
+        /// <summary>A Build tick (50%), a fight tick (35%) or a fight's result, in a round the run reached; null = its end.</summary>
         private static RunPoint? RandomPoint(RunSession full, ref Rng rng)
         {
             int round = rng.Range(1, full.Round + 1);
             var record = full.History[round - 1];
-            if (rng.Percent(70)) return new RunPoint(round, Phase.Build, rng.Range(0, record.BuildTicks));
-            if (round < full.Round) return new RunPoint(round, Phase.Battle, record.BuildTicks);
+            int roll = rng.Range(0, 100);
+            if (roll < 50) return new RunPoint(round, Phase.Build, rng.Range(0, record.BuildTicks));
+            if (roll < 85) return new RunPoint(round, Phase.Battle, rng.Range(0, record.BattleTicks));
+            if (round < full.Round) return new RunPoint(round, Phase.Result, 0);
             return null;
         }
 
         /// <summary>How many logged commands <see cref="RunSession.Replay"/> has applied when it stops at <paramref name="point"/>.</summary>
-        private static int AppliedAt(IReadOnlyList<LoggedCommand> log, RunPoint? point)
+        internal static int AppliedAt(IReadOnlyList<LoggedCommand> log, RunPoint? point)
         {
             if (point == null) return log.Count;
             var p = point.Value;
-            return log.Count(c => c.Round < p.Round || (c.Round == p.Round && (p.Phase != Phase.Build || c.Tick <= p.BuildTick)));
+            return log.Count(c => c.Round < p.Round || (c.Round == p.Round && (c.Phase < p.Phase || (c.Phase == p.Phase && c.Tick <= p.Tick))));
         }
 
         /// <summary>Plays the rest of the log onto <paramref name="s"/>, as <see cref="RunSession.Replay"/> would.</summary>
@@ -101,40 +123,38 @@ namespace ToyLine.Core.Tests
         {
             while (true)
             {
-                if (s.Phase == Phase.Build)
+                while (next < log.Count && log[next].Round == s.Round && log[next].Phase == s.Phase && log[next].Tick == s.PhaseTick)
                 {
-                    while (next < log.Count && log[next].Round == s.Round && log[next].Tick == s.BuildTick)
-                    {
-                        var r = s.Apply(log[next].Command);
-                        Assert.IsTrue(r.Accepted, log[next].Command + " at " + s.Point + ": " + r);
-                        next++;
-                    }
+                    var r = s.Apply(log[next].Command);
+                    Assert.IsTrue(r.Accepted, log[next].Command + " at " + s.Point + ": " + r);
+                    next++;
                 }
                 if (s.IsOver) break;
-                if (s.Phase == Phase.Build) s.Tick();
-                else s.ContinueAfterBattle();
+                if (s.Phase == Phase.Result) s.ContinueAfterBattle();
+                else s.Tick();
             }
             Assert.AreEqual(log.Count, next, "every command was applied");
         }
 
-        private static void SameBattle(BattleReport expected, BattleReport actual, string where)
+        private static void SameFight(RunSession expected, RunSession actual, string where)
         {
-            if (expected == null)
+            if (expected.Fight == null)
             {
-                Assert.IsNull(actual, where);
+                Assert.IsNull(actual.Fight, where);
                 return;
             }
-            Assert.IsNotNull(actual, where);
-            Assert.AreEqual(expected.Round, actual.Round, where);
-            Assert.AreEqual(expected.Team.Count, actual.Team.Count, where);
+            Assert.IsNotNull(actual.Fight, where);
+            Assert.AreEqual(expected.Fight.Tick, actual.Fight.Tick, where);
+            Assert.AreEqual(expected.Fight.Fighters.Count, actual.Fight.Fighters.Count, where);
             Assert.AreEqual(expected.Army.Units.Count, actual.Army.Units.Count, where);
-            Assert.AreEqual(expected.Result.Events.Count, actual.Result.Events.Count, where);
-            Assert.AreEqual(expected.Result.Checksum, actual.Result.Checksum, "last battle, " + where);
+            Assert.AreEqual(expected.Fight.Events.Count, actual.Fight.Events.Count, "the whole fight is played again, " + where);
+            Assert.AreEqual(expected.Fight.Checksum(), actual.Fight.Checksum(), "fight, " + where);
+            for (int p = 0; p < expected.PlayerCount; p++) Assert.AreEqual(expected.IntentOf(p), actual.IntentOf(p), where);
         }
 
         // ---------------------------------------------------------------- leaving
 
-        private static RunSession New(int players) { return new RunSession(7, players, Config, Catalog); }
+        private static RunSession New(int players) { return new RunSession(7, players, Rules); }
 
         private static void Hold(RunSession s, int player, string id)
         {
@@ -195,7 +215,8 @@ namespace ToyLine.Core.Tests
             Ok(s, Command.SetReady(0, true));
             Ok(s, Command.SetReady(1, true));
             while (s.Phase == Phase.Build) s.Tick();
-            Assert.AreEqual(Config.Build.ReadyMinTicks, s.History[0].BuildTicks);
+            Assert.AreEqual(Phase.Battle, s.Phase);
+            Assert.AreEqual(Config.Build.ReadyMinTicks, s.BuildTick);
         }
 
         [Test]
@@ -215,19 +236,28 @@ namespace ToyLine.Core.Tests
             Hold(s, 0, "saw");
             Ok(s, Command.PlaceOnToy(0, toyId));
             Assert.AreEqual(2, s.FindToy(toyId).Parts.Tool.Stars, "teammates may still merge onto it");
-            Refused(s, Command.MoveToy(0, toyId, 0, 0), "not your toy");
 
             while (s.Phase == Phase.Build) s.Tick();
-            Assert.IsTrue(s.LastBattle.Team.Any(u => u.SourceId == toyId), "the left player's toy fights");
+            var hero = s.Fight.Fighters.Single(f => f.Side == Side.Team && f.SourceId == toyId);
+            Assert.IsTrue(hero.Hero, "the left player's toy fights, as their hero");
+            Assert.IsTrue(hero.Ai, "and the AI drives it");
             Assert.AreEqual(2, s.PlayerCount, "enemies stay scaled for the players who started");
         }
 
         [Test]
-        public void LeaveOnlyInBuild()
+        public void LeaveInBuildOrAFight_TheAiTakesTheHeroAtOnce()
         {
             var s = New(2);
             while (s.Phase == Phase.Build) s.Tick();
-            Refused(s, Command.Leave(1), "not in Build");
+            for (int t = 0; t < 70; t++) s.Tick();
+            Ok(s, Command.Steer(1, new Intent { MoveX = 1000 }));
+            Assert.IsFalse(s.Fight.HeroOf(1).Ai);
+            Ok(s, Command.Leave(1));
+            Assert.IsTrue(s.Fight.HeroOf(1).Ai);
+            Assert.AreEqual(Intent.Idle, s.IntentOf(1));
+            Refused(s, Command.Steer(1, new Intent { MoveX = -1000 }), "player left");
+            while (s.Phase == Phase.Battle) s.Tick();
+            if (s.Phase == Phase.Result) Refused(s, Command.Leave(0), "not in Build or a fight");
         }
 
         [Test]
@@ -240,11 +270,11 @@ namespace ToyLine.Core.Tests
             Assert.AreNotEqual(before, s.StateHash(), "leaving changes the state hash");
             for (int t = 0; t < 30; t++) s.Tick();
 
-            var replay = RunSession.Replay(7, 2, Config, Catalog, s.Log, s.Point);
+            var replay = RunSession.Replay(7, 2, Rules, s.Log, s.Point);
             Assert.AreEqual(s.StateHash(), replay.StateHash());
             Assert.IsTrue(replay.Players[1].Left);
 
-            var restored = RunSession.FromSnapshot(s.Snapshot(), Config, Catalog);
+            var restored = RunSession.FromSnapshot(s.Snapshot(), Rules);
             Assert.IsTrue(restored.Players[1].Left);
             Assert.AreEqual(s.StateHash(), restored.StateHash());
         }

@@ -278,6 +278,37 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(down.Stats.MaxHp * A.SelfWindHpPercent / 100, down.Hp);
         }
 
+        // ---------------------------------------------------------------- bosses
+
+        [Test]
+        public void ABossHitsHarderAndLastsLongerWithMorePlayers()
+        {
+            var jack = Cfg.BossFor(6);
+            int lastHp = 0;
+            for (int p = 1; p <= Cfg.MaxPlayers; p++)
+            {
+                var u = ArenaUnit.FromBoss(jack, p, Cfg, 12000, 4500, ArmyGenerator.BossSourceId);
+                Assert.AreEqual((jack.Hp * Cfg.BossScalePercent(p) + 50) / 100, u.Stats.MaxHp);
+                Assert.AreEqual((jack.Damage * Cfg.BossScalePercent(p) + 50) / 100, u.Stats.Damage);
+                Assert.Greater(u.Stats.MaxHp, lastHp);
+                lastHp = u.Stats.MaxHp;
+            }
+        }
+
+        [Test]
+        public void TheTinGeneralSpeedsUpItsArmyWhileItStands()
+        {
+            var tinGeneral = Cfg.BossFor(12);
+            var sim = Sim(Open(), new[] { Hero(0, 1000, 8000) },
+                new[] { Enemy(14000, 6000), ArenaUnit.FromBoss(tinGeneral, 1, Cfg, 14000, 2000, ArmyGenerator.BossSourceId) });
+            var saw = sim.Fighters.Single(f => f.Side == Side.Enemy && f.Boss == null);
+            var general = sim.Fighters.Single(f => f.Boss != null);
+            Assert.AreEqual(saw.Stats.Interval * tinGeneral.ArmyIntervalPercent / 100, sim.EffectiveInterval(saw));
+            sim.Damage(-1, general, 1000000, sim.Tick);
+            Assert.IsFalse(general.Standing);
+            Assert.AreEqual(saw.Stats.Interval, sim.EffectiveInterval(saw));
+        }
+
         // ---------------------------------------------------------------- the end
 
         [Test]
@@ -325,6 +356,33 @@ namespace ToyLine.Core.Tests
             while (sim.Tick % Cfg.Battle.RegenTicks != 0) sim.Step(null);
             sim.Step(null);
             Assert.AreEqual(hp + hero.Stats.Regen, hero.Hp);
+        }
+
+        [Test]
+        public void InOvertimeNobodyHealsOrRegenerates_AndHitsGrowEverySecond()
+        {
+            Assert.That(A.OvertimeTicks, Is.InRange(A.CountdownTicks + 1, A.MaxTicks - 1), "the shipped balance has overtime");
+            var sim = Sim(Open(), new[] { Hero(0, 3000, 4500, "wrench", "plush_belly", "bear_head"), Dummy(3800, 4500, owner: 0) }, new[] { Dummy(14000, 8000) });
+            var hero = sim.HeroOf(0);
+            var ally = sim.Fighters[2];
+            Assert.AreEqual(0, hero.Stats.Armor);
+            int tps = Cfg.TicksPerSecond, ramp = A.OvertimeRampPercent;
+            Assert.AreEqual(100, sim.DamagePercent(A.OvertimeTicks - 1));
+            Assert.AreEqual(100 + ramp, sim.DamagePercent(A.OvertimeTicks), "the first second of overtime counts");
+            Assert.AreEqual(100 + ramp, sim.DamagePercent(A.OvertimeTicks + tps - 1));
+            Assert.AreEqual(100 + 2 * ramp, sim.DamagePercent(A.OvertimeTicks + tps));
+
+            while (sim.Tick < A.OvertimeTicks) sim.Step(null);
+            Assert.IsTrue(sim.InOvertime);
+            Assert.IsFalse(sim.IsOver);
+            sim.Damage(-1, hero, 50, sim.Tick);
+            Assert.AreEqual(hero.Stats.MaxHp - (50 * (100 + ramp) + 50) / 100, hero.Hp, "a hit grows");
+            sim.Damage(-1, ally, 100, sim.Tick);
+            int heroHp = hero.Hp, allyHp = ally.Hp;
+            for (int t = 0; t < 2 * Cfg.Battle.RegenTicks; t++) sim.Step(new[] { new Intent { AimX = ally.X, AimY = ally.Y, Attack = true } });
+            Assert.AreEqual(heroHp, hero.Hp, "no regen");
+            Assert.AreEqual(allyHp, ally.Hp, "no healing");
+            Assert.IsFalse(sim.Events.Any(e => e.Type == ArenaEventType.Heal || e.Type == ArenaEventType.Regen));
         }
 
         // ---------------------------------------------------------------- determinism

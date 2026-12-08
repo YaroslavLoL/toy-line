@@ -150,7 +150,13 @@ namespace ToyLine.Core.Tests
 
             cfg = TestData.NewConfig();
             cfg.Hero = null;
-            Assert.IsTrue(cfg.Validate().Any(e => e.Contains("come together")));
+            Assert.IsTrue(cfg.Validate().Any(e => e.Contains("hero missing")));
+
+            cfg = TestData.NewConfig();
+            cfg.Arena.OvertimeTicks = cfg.Arena.MaxTicks;
+            Assert.IsTrue(cfg.Validate().Any(e => e.Contains("overtime")), "overtime after the timeout");
+            cfg.Arena.OvertimeTicks = 0;
+            Assert.IsFalse(cfg.Validate().Any(e => e.Contains("overtime")), "0 = no overtime");
         }
 
         // ---------------------------------------------------------------- shapes and the path grid

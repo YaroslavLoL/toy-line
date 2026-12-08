@@ -308,17 +308,14 @@ namespace ToyLine.Core.Tests
             var enemy = ArmyGenerator.Generate(round, players, Cfg, TestData.Catalog, ref rng);
             var friends = ArmyGenerator.Generate(enemy.Boss != null ? round - 1 : round, players, Cfg, TestData.Catalog, ref rng);
             var synergy = SynergyLevels.Of(friends.Toys, Cfg.Synergy);
-            int rows = Cfg.Board.Rows, step = A.TeamZone / Cfg.Board.TeamColumns, rowStep = A.Depth / rows;
-            var team = new List<ArenaUnit>();
-            for (int i = 0; i < friends.Units.Count; i++)
-            {
-                var u = friends.Units[i];
-                int x = A.TeamZone - step / 2 - i / rows * step, y = rowStep / 2 + i % rows * rowStep;
-                team.Add(ArenaUnit.FromToy(friends.Toys[u.SourceId], synergy, Cfg, i % players, i < players, x, y, u.SourceId));
-            }
-            for (int p = friends.Units.Count; p < players; p++) team.Add(ArenaUnit.Bare(Cfg, p, step / 2, rowStep / 2 + p * rowStep));
-            var enemies = enemy.Units.Select(u => ArenaUnit.FromEnemy(u, A.Width - A.EnemyZone + step / 2 + (u.X - Cfg.Board.TeamColumns) * step, rowStep / 2 + u.Y * rowStep)).ToList();
-            var sim = new ArenaSim(Cfg, TestData.Arenas.For((ulong)seed, round, enemy.Boss != null), team, enemies);
+            // The friends' toys as the players' toys, dealt round the table; their formation as in a run.
+            var toys = friends.Toys.Select((t, i) => new Toy { ToyId = i + 1, Owner = i % players, Parts = t }).ToList();
+            var team = Formation.Lineup(A, players, toys)
+                .Select(s => s.Toy != null
+                    ? ArenaUnit.FromToy(s.Toy.Parts, synergy, Cfg, s.Player, s.Hero, s.X, s.Y, s.Toy.ToyId)
+                    : ArenaUnit.Bare(Cfg, s.Player, s.X, s.Y))
+                .ToList();
+            var sim = new ArenaSim(Cfg, TestData.Arenas.For((ulong)seed, round, enemy.Boss != null), team, enemy.Units);
             for (int p = 0; p < players; p++) sim.SetAi(p, true);
             return sim;
         }

@@ -14,9 +14,9 @@ namespace ToyLine.Core.Net
     /// <summary>
     /// The authoritative side of an online game (brief §6). It owns the lobby and the run: it checks every client's
     /// <see cref="Hello"/>, applies the commands it accepts between ticks, ticks the run when its owner calls
-    /// <see cref="Tick"/> (20 times a second in Build) and sends each tick's commands to everyone as a <see cref="Step"/>.
-    /// It decides when a battle is over for everyone, compares clients' checksums and sends a <see cref="Snapshot"/>
-    /// to a client that has drifted. The host's own player is player 0 and acts through <see cref="Send"/>.
+    /// <see cref="Tick"/> (20 times a second in Build and in the fight) and sends each tick's commands to everyone as a
+    /// <see cref="Step"/>. It decides when the players leave a fight's result, compares clients' checksums and sends a
+    /// <see cref="Snapshot"/> to a client that has drifted. The host's own player is player 0 and acts through <see cref="Send"/>.
     /// </summary>
     public sealed class NetHost
     {
@@ -33,15 +33,13 @@ namespace ToyLine.Core.Net
         }
 
         private readonly ITransport _transport;
-        private readonly BalanceConfig _cfg;
-        private readonly PartCatalog _catalog;
+        private readonly Rules _rules;
         private readonly ulong _dataHash;
         private readonly ulong _probe;
         private readonly Dictionary<int, Peer> _peers = new Dictionary<int, Peer>();
         private readonly List<LobbyPlayer> _lobby = new List<LobbyPlayer>();
         private readonly List<int> _pendingLeaves = new List<int>();
         private readonly HashSet<int> _continueVotes = new HashSet<int>();
-        private readonly HashSet<int> _fastVotes = new HashSet<int>();
         private readonly Dictionary<int, KeyValuePair<ulong, ulong>> _checks = new Dictionary<int, KeyValuePair<ulong, ulong>>();
         private readonly Dictionary<int, Cursor> _cursors = new Dictionary<int, Cursor>();
         private readonly List<string> _log = new List<string>();
@@ -50,11 +48,10 @@ namespace ToyLine.Core.Net
         private long _now;
         private long _continueAt;
 
-        public NetHost(ITransport transport, BalanceConfig cfg, PartCatalog catalog, ulong dataHash, ulong probe, string name)
+        public NetHost(ITransport transport, Rules rules, ulong dataHash, ulong probe, string name)
         {
             _transport = transport;
-            _cfg = cfg;
-            _catalog = catalog;
+            _rules = rules;
             _dataHash = dataHash;
             _probe = probe;
             _lobby.Add(new LobbyPlayer { Index = HostPlayer, Name = string.IsNullOrEmpty(name) ? "Player 1" : name, Connected = true });
@@ -72,7 +69,7 @@ namespace ToyLine.Core.Net
         /// <summary>Notable events, one line each (desync_detected, player left…), for the log and the tests.</summary>
         public IReadOnlyList<string> Log { get { return _log; } }
 
-        /// <summary>Raised in Build right before each tick: the host's own bot (tests) acts here.</summary>
+        /// <summary>Raised right before each tick (Build and fight): the host's own bot (tests) acts here.</summary>
         public event Action BeforeTick;
 
         /// <summary>A player pinged (any player, the host included).</summary>
@@ -85,13 +82,9 @@ namespace ToyLine.Core.Net
         public IReadOnlyDictionary<int, Cursor> Cursors { get { return _cursors; } }
 
         public IReadOnlyCollection<int> ContinueVotes { get { return _continueVotes; } }
-        public IReadOnlyCollection<int> FastVotes { get { return _fastVotes; } }
 
         /// <summary>Connected players who count in votes: everyone still here.</summary>
         public int Voters { get { return _lobby.Count(p => p.Connected); } }
-
-        /// <summary>×2 playback: every connected player voted for it.</summary>
-        public bool Fast { get { return Voters > 0 && _lobby.Where(p => p.Connected).All(p => _fastVotes.Contains(p.Index)); } }
 
         /// <summary>The run may start: two or more players, all clients ready (the host starts it by pressing Start).</summary>
         public bool CanStart
@@ -112,12 +105,11 @@ namespace ToyLine.Core.Net
         {
             if (State != HostState.Lobby) throw new InvalidOperationException("StartRun in " + State);
             if (!_lobby.All(p => p.Index == HostPlayer || p.Ready)) throw new InvalidOperationException("StartRun: not everyone is ready");
-            Run = new RunSession(seed, _lobby.Count, _cfg, _catalog);
+            Run = new RunSession(seed, _lobby.Count, _rules);
             State = HostState.Running;
             _stepCommands = new List<Command>();
             _pendingLeaves.Clear();
             _continueVotes.Clear();
-            _fastVotes.Clear();
             _checks.Clear();
             _snapshotsDue.Clear();
             foreach (var p in _lobby) p.Ready = false;
@@ -172,7 +164,7 @@ namespace ToyLine.Core.Net
 
         // ---------------------------------------------------------------- time
 
-        /// <summary>Receives and handles messages, notices silent peers, keeps links alive, and ends a battle that everyone has seen.</summary>
+        /// <summary>Receives and handles messages, notices silent peers, keeps links alive, and leaves a fight's result once the grace time is up.</summary>
         public void Update(long nowMs)
         {
             _now = nowMs;
@@ -194,24 +186,28 @@ namespace ToyLine.Core.Net
                 }
             }
 
-            if (State == HostState.Running && Run.Phase == Phase.Battle && _now >= _continueAt) Continue("grace time");
+            if (State == HostState.Running && Run.Phase == Phase.Result && _now >= _continueAt) Continue("grace time");
         }
 
-        /// <summary>One Build tick: leaves held back during a battle go in, the host's bot acts, the run ticks, everyone gets the step.</summary>
+        /// <summary>
+        /// One tick of Build or the fight: leaves held back during a result go in, the host's bot acts, the run ticks,
+        /// everyone gets the step.
+        /// </summary>
         public void Tick()
         {
-            if (State != HostState.Running || Run.Phase != Phase.Build) return;
+            if (State != HostState.Running || (Run.Phase != Phase.Build && Run.Phase != Phase.Battle)) return;
             foreach (int player in _pendingLeaves) Apply(Command.Leave(player));
             _pendingLeaves.Clear();
             if (BeforeTick != null) BeforeTick();
 
-            var step = new Step { Round = Run.Round, BuildTick = Run.BuildTick, Commands = _stepCommands.Count > 0 ? _stepCommands : null };
+            var phase = Run.Phase;
+            var step = new Step { Round = Run.Round, Phase = phase, Tick = Run.PhaseTick, Commands = _stepCommands.Count > 0 ? _stepCommands : null };
             _stepCommands = new List<Command>();
             Run.Tick();
-            bool ended = Run.Phase != Phase.Build;
-            if (ended || Run.BuildTick % NetTiming.HashEveryTicks == 0) step.HashAfter = Run.StateHash();
+            bool ended = Run.Phase != phase;
+            if (ended || Run.PhaseTick % NetTiming.HashEveryTicks == 0) step.HashAfter = Run.StateHash();
             Broadcast(step, true);
-            if (ended) BuildEnded();
+            if (ended && phase == Phase.Battle) FightEnded();
 
             // Snapshots asked for mid-tick go out now that the run matches the steps sent.
             foreach (int id in _snapshotsDue)
@@ -222,12 +218,11 @@ namespace ToyLine.Core.Net
             _snapshotsDue.Clear();
         }
 
-        private void BuildEnded()
+        private void FightEnded()
         {
-            _checks[Run.Round] = new KeyValuePair<ulong, ulong>(Run.LastBattle.Result.Checksum, Run.StateHash());
+            _checks[Run.Round] = new KeyValuePair<ulong, ulong>(Run.Fight.Result.Checksum, Run.StateHash());
             _continueVotes.Clear();
-            _fastVotes.Clear();
-            _continueAt = _now + (long)Run.LastBattle.Result.Ticks * 1000 / _cfg.TicksPerSecond + NetTiming.ContinueGraceMs;
+            _continueAt = _now + NetTiming.ContinueGraceMs;
             SendVotes();
         }
 
@@ -236,7 +231,6 @@ namespace ToyLine.Core.Net
             int round = Run.Round;
             Run.ContinueAfterBattle();
             _continueVotes.Clear();
-            _fastVotes.Clear();
             Broadcast(new Continue { Round = round }, true);
             if (why != "votes") _log.Add("continue round " + round + " after " + why);
         }
@@ -286,7 +280,7 @@ namespace ToyLine.Core.Net
             {
                 var r = (ResyncRequest)m;
                 Desyncs++;
-                _log.Add("desync_detected player " + peer.Player + " round " + r.Round + " tick " + r.BuildTick + " (client)");
+                _log.Add("desync_detected player " + peer.Player + " round " + r.Round + " " + r.Phase + " tick " + r.Tick + " (client)");
                 SendSnapshot(peer);
             }
             else if (m is Cursor)
@@ -318,7 +312,7 @@ namespace ToyLine.Core.Net
             else if (hello.DataHash != _dataHash) refusal = Refusals.Version + " (game data differs from the host's)";
             else if (hello.Probe != _probe) refusal = Refusals.Simulates;
             else if (State != HostState.Lobby) refusal = Refusals.Started;
-            else if (_lobby.Count >= _cfg.MaxPlayers) refusal = Refusals.Full;
+            else if (_lobby.Count >= _rules.Balance.MaxPlayers) refusal = Refusals.Full;
             if (refusal != null)
             {
                 SendTo(peer, new Reject { Reason = refusal }, true);
@@ -379,9 +373,8 @@ namespace ToyLine.Core.Net
 
         private void SetVote(int player, VoteKind kind, bool on)
         {
-            if (State != HostState.Running || Run.Phase != Phase.Battle) return;
-            var votes = kind == VoteKind.Continue ? _continueVotes : _fastVotes;
-            bool changed = on ? votes.Add(player) : votes.Remove(player);
+            if (State != HostState.Running || Run.Phase != Phase.Result || kind != VoteKind.Continue) return;
+            bool changed = on ? _continueVotes.Add(player) : _continueVotes.Remove(player);
             if (!changed) return;
             SendVotes();
             CheckContinue();
@@ -389,7 +382,7 @@ namespace ToyLine.Core.Net
 
         private void CheckContinue()
         {
-            if (State != HostState.Running || Run.Phase != Phase.Battle) return;
+            if (State != HostState.Running || Run.Phase != Phase.Result) return;
             if (_lobby.Where(p => p.Connected).All(p => _continueVotes.Contains(p.Index))) Continue("votes");
         }
 
@@ -399,7 +392,6 @@ namespace ToyLine.Core.Net
             {
                 Round = Run.Round,
                 Continue = _continueVotes.OrderBy(v => v).ToList(),
-                Fast = _fastVotes.OrderBy(v => v).ToList(),
                 Voters = Voters,
             }, true);
         }
@@ -424,15 +416,14 @@ namespace ToyLine.Core.Net
             _log.Add("player " + player + " left round " + Run.Round + " (" + reason + ")");
             if (!Run.IsOver)
             {
-                if (Run.Phase == Phase.Build) Apply(Command.Leave(player));
+                if (Run.Phase == Phase.Build || Run.Phase == Phase.Battle) Apply(Command.Leave(player));
                 else _pendingLeaves.Add(player);
             }
             _continueVotes.Remove(player);
-            _fastVotes.Remove(player);
             _cursors.Remove(player);
             Broadcast(new PlayerLeft { Player = player }, true);
             if (PlayerGone != null) PlayerGone(player);
-            if (Run.Phase == Phase.Battle)
+            if (Run.Phase == Phase.Result)
             {
                 SendVotes();
                 CheckContinue();

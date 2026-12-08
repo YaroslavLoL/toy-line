@@ -46,15 +46,31 @@ namespace ToyLine.Core
 
         public ArenaAi CopyFor(ArenaSim sim) { return new ArenaAi(sim, _paths); }
 
+        /// <summary>
+        /// Path grids and fields by map and radius, kept from fight to fight on this thread: a field depends only on the
+        /// map, the radius and the goal, so sharing them changes no decision.
+        /// </summary>
+        [ThreadStatic] private static Dictionary<ArenaLayout, Dictionary<int, NavPaths>> _shared;
+
         /// <summary>The path grid and fields for bodies of <paramref name="radius"/>.</summary>
         public NavPaths PathsFor(int radius)
         {
             NavPaths paths;
-            if (!_paths.TryGetValue(radius, out paths))
+            if (_paths.TryGetValue(radius, out paths)) return paths;
+            if (_shared == null) _shared = new Dictionary<ArenaLayout, Dictionary<int, NavPaths>>();
+            Dictionary<int, NavPaths> byRadius;
+            if (!_shared.TryGetValue(_sim.Layout, out byRadius))
             {
-                paths = new NavPaths(_sim.Layout, new NavGrid(_sim.Layout, _sim.Arena, radius));
-                _paths.Add(radius, paths);
+                byRadius = new Dictionary<int, NavPaths>();
+                _shared.Add(_sim.Layout, byRadius);
             }
+            ulong signature = NavPaths.SignatureOf(_sim.Layout, _sim.Arena, radius);
+            if (!byRadius.TryGetValue(radius, out paths) || paths.Signature != signature)
+            {
+                paths = new NavPaths(_sim.Layout, new NavGrid(_sim.Layout, _sim.Arena, radius)) { Signature = signature };
+                byRadius[radius] = paths;
+            }
+            _paths.Add(radius, paths);
             return paths;
         }
 
@@ -315,6 +331,27 @@ namespace ToyLine.Core
         public NavGrid Grid { get; private set; }
         /// <summary>Fields computed so far (cache misses), for tests and profiling.</summary>
         public int FieldsBuilt { get; private set; }
+
+        /// <summary>What the grid was built from (<see cref="SignatureOf"/>): a changed map or arena size gets a new grid.</summary>
+        public ulong Signature { get; set; }
+
+        public static ulong SignatureOf(ArenaLayout layout, ArenaConfig cfg, int radius)
+        {
+            ulong h = Hash.Mix(Hash.Offset, radius);
+            h = Hash.Mix(h, cfg.Width);
+            h = Hash.Mix(h, cfg.Depth);
+            h = Hash.Mix(h, cfg.NavCell);
+            foreach (var o in layout.Obstacles)
+            {
+                h = Hash.Mix(h, (int)o.Shape);
+                h = Hash.Mix(h, o.X);
+                h = Hash.Mix(h, o.Y);
+                h = Hash.Mix(h, o.W);
+                h = Hash.Mix(h, o.D);
+                h = Hash.Mix(h, o.R);
+            }
+            return h;
+        }
 
         /// <summary>Cost from every cell to <paramref name="cell"/> (−1: cannot reach).</summary>
         public int[] Field(int cell)

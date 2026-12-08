@@ -17,7 +17,7 @@ namespace ToyLine.Game
         public ClientSession(GameData data, ITransport transport, string name, string address) : base(data)
         {
             Transport = transport;
-            Net = new NetClient(transport, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), name);
+            Net = new NetClient(transport, data.Rules, GameVersion.DataHash(data), GameVersion.Probe(data), name);
             Net.AutoApply = false;
             Net.Answered += _prediction.Answered;
             Net.StepApplied += OnStep;
@@ -109,7 +109,7 @@ namespace ToyLine.Game
                     + Net.Desyncs + ", resyncs " + Net.Resyncs + ", sent " + NetLog.Kb(t.BytesSent) + ", received " + NetLog.Kb(t.BytesReceived));
             }
             if (Net.State != ClientState.Running || Run == null) return;
-            if (Run.Phase != Phase.Build)
+            if (!GameClock.Ticks(Run.Phase))
             {
                 _pacer.Reset();
                 return;
@@ -128,7 +128,7 @@ namespace ToyLine.Game
 
         public override CommandResult Send(Command command)
         {
-            if (Net.State != ClientState.Running || Run.Phase != Phase.Build) return CommandResult.Reject("not in Build");
+            if (Net.State != ClientState.Running || !GameClock.Ticks(Run.Phase)) return CommandResult.Reject("not in Build or a fight");
             var local = _prediction.Check(Run, LocalPlayer, command);
             if (local.HasValue) return local.Value;
             int seq = Net.Send(command);
@@ -144,12 +144,8 @@ namespace ToyLine.Game
 
         private VoteState Votes { get { return Net.Votes; } }
         public override int ContinueVotes { get { return Votes != null && Votes.Continue != null ? Votes.Continue.Count : 0; } }
-        public override int FastVotes { get { return Votes != null && Votes.Fast != null ? Votes.Fast.Count : 0; } }
         public override int Voters { get { return Votes != null && Votes.Voters > 0 ? Votes.Voters : Players.Count; } }
         public override bool VotedContinue { get { return Votes != null && Votes.Continue != null && Votes.Continue.Contains(LocalPlayer); } }
-        public override bool VotedFast { get { return Votes != null && Votes.Fast != null && Votes.Fast.Contains(LocalPlayer); } }
-        public override bool Fast { get { return Net.Fast; } }
-        public override void VoteFast(bool on) { Net.Vote(VoteKind.Fast, on); }
         public override IReadOnlyDictionary<int, Cursor> Cursors { get { return Net.Cursors; } }
 
         protected override void WriteCursor(int x, int y, string held, int stars) { Net.SendCursor(x, y, held, stars); }

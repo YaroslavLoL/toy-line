@@ -82,7 +82,7 @@ namespace ToyLine.Game.Tests
             StringAssert.EndsWith(":" + port, _router.Lobby.AddressText, "the address to tell friends");
             Assert.AreEqual("Player 1 (you) · host", _router.Lobby.NameText(0));
 
-            var client = new NetClient(Open(new TcpTransport()), Data.Balance, Data.Catalog, GameVersion.DataHash(Data), GameVersion.Probe(Data), "");
+            var client = new NetClient(Open(new TcpTransport()), Data.Rules, GameVersion.DataHash(Data), GameVersion.Probe(Data), "");
             client.Connect("127.0.0.1:" + port);
             _pump.Each += (dt, now) => client.Update(now);
             yield return Until(() => client.State == ClientState.Lobby && host.Players.Count == 2, 10f, "the client in the lobby");
@@ -111,7 +111,7 @@ namespace ToyLine.Game.Tests
         public IEnumerator JoiningAHostOfAnotherVersion_SaysSoInTheMenu()
         {
             var hostEnd = Open(new TcpTransport(0));
-            var host = new NetHost(hostEnd, Data.Balance, Data.Catalog, GameVersion.DataHash(Data) + 1, GameVersion.Probe(Data), "Other");
+            var host = new NetHost(hostEnd, Data.Rules, GameVersion.DataHash(Data) + 1, GameVersion.Probe(Data), "Other");
             _pump.Each += (dt, now) => host.Update(now);
 
             Menu.AddressField.text = "127.0.0.1:" + hostEnd.LocalPort;

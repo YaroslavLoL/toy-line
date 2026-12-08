@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ToyLine.Game.Tests
 {
-    /// <summary>M0-T7: the clock turns game time into Core ticks, 20 per second, only in Build.</summary>
+    /// <summary>M0-T7: the clock turns game time into Core ticks, 20 per second, in Build and the fight (M1.5-A4), not in the result.</summary>
     public class GameClockTests
     {
         private static LocalHost NewHost(ulong seed = 3)
@@ -18,7 +18,7 @@ namespace ToyLine.Game.Tests
 #endif
             }
             Assert.IsNotNull(gameData, "GameData asset not found");
-            return new LocalHost(new RunSession(seed, 1, gameData.Balance, gameData.Catalog));
+            return new LocalHost(new RunSession(seed, 1, gameData.Rules));
         }
 
         [Test]
@@ -52,20 +52,26 @@ namespace ToyLine.Game.Tests
         }
 
         [Test]
-        public void StopsWhenBuildEndsAndCountsNothingInBattle()
+        public void TicksTheFightAndCountsNothingInTheResult()
         {
             var host = NewHost();
             var clock = new GameClock(host, host.Run.Config.TicksPerSecond);
             for (int i = 0; i < 1000 && host.Run.Phase == Phase.Build; i++) clock.Advance(0.5f);
             Assert.AreEqual(Phase.Battle, host.Run.Phase);
             Assert.AreEqual(host.Run.Config.Build.Ticks, host.Run.BuildTick, "Build runs its full time when nobody is ready");
+            int fightTick = host.Run.Fight.Tick;
+            Assert.AreEqual(20, clock.Advance(1f), "The fight ticks too");
+            Assert.AreEqual(fightTick + 20, host.Run.Fight.Tick);
+
+            for (int i = 0; i < 1000 && host.Run.Phase == Phase.Battle; i++) clock.Advance(0.5f);
+            Assert.AreEqual(Phase.Result, host.Run.Phase);
             Assert.AreEqual(0, clock.Advance(1f));
             Assert.AreEqual(0.0, clock.Pending);
 
             host.Continue();
             Assert.AreEqual(Phase.Build, host.Run.Phase);
             Assert.AreEqual(2, host.Run.Round);
-            Assert.AreEqual(1, clock.Advance(0.05f), "Battle time does not carry over into the next Build");
+            Assert.AreEqual(1, clock.Advance(0.05f), "Result time does not carry over into the next Build");
         }
     }
 }

@@ -11,7 +11,7 @@ namespace ToyLine.Game
 
         public SoloSession(GameData data, ulong seed) : base(data)
         {
-            Host = new LocalHost(new RunSession(seed, 1, data.Balance, data.Catalog));
+            Host = new LocalHost(new RunSession(seed, 1, data.Rules));
             _clock = new GameClock(Host, data.Balance.TicksPerSecond);
             _players = new List<LobbyPlayer> { new LobbyPlayer { Index = 0, Name = "You", Connected = true } };
         }

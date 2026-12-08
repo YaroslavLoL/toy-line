@@ -136,9 +136,10 @@ namespace ToyLine.Game.Tests
             _router.NewRun(13);
             yield return null;
             Assert.AreSame(_router.Round.Hud.ReadyButton, _router.Round.PrimaryButton);
+            int logged = _router.Run.Log.Count;
             _router.Round.Hud.ReadyButton.onClick.Invoke();
             Assert.IsTrue(_router.Run.Players[0].Ready);
-            Assert.AreEqual(1, _router.Run.Log.Count, "Ready is a logged command");
+            Assert.AreEqual(logged + 1, _router.Run.Log.Count, "Ready is a logged command");
             yield return null;
             Assert.AreEqual("Not Ready", Ui.LabelOf(_router.Round.Hud.ReadyButton).text);
             _router.Round.Hud.ReadyButton.onClick.Invoke();
@@ -146,9 +147,10 @@ namespace ToyLine.Game.Tests
         }
 
         /// <summary>
-        /// Pressing the primary button of each screen (Ready, Continue) walks a run to its end. Nothing is built, so
-        /// every battle is lost: the run ends in DEFEAT after as many rounds as there are springs. The last battle is shown
-        /// too, and its Continue leads to the end screen.
+        /// Pressing the primary button of each screen (Ready, Continue) walks a run to its end. Nothing is built, so the
+        /// hero is a bare key on autopilot and every fight is lost: the run ends in DEFEAT after as many rounds as there
+        /// are springs. The fights play live, with no Continue; each result waits for Continue, and the last one leads
+        /// to the end screen.
         /// </summary>
         [UnityTest]
         public IEnumerator PrimaryButtonsWalkARunToDefeat()
@@ -157,16 +159,22 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 20f;
             yield return null;
             var cfg = _router.Data.Balance;
-            int battles = 0;
-            float giveUp = Time.realtimeSinceStartup + 60f;
+            int results = 0, fightFrames = 0;
+            float giveUp = Time.realtimeSinceStartup + 90f;
             while (!_router.Run.IsOver && Time.realtimeSinceStartup < giveUp)
             {
-                Assert.AreSame(_router.ScreenFor(_router.Run.Phase), _router.Active);
                 var run = _router.Run;
+                Assert.AreSame(_router.ScreenFor(run.Phase), _router.Active);
                 if (run.Phase == Phase.Battle)
                 {
-                    StringAssert.StartsWith("Battle ", _router.Round.Hud.StatusText);
-                    battles++;
+                    fightFrames++;
+                    Assert.IsTrue(run.Players[0].Autopilot, "The local hero fights on autopilot");
+                    Assert.IsFalse(_router.Round.Hud.ContinueButton.gameObject.activeSelf, "No Continue while the fight is on");
+                }
+                else if (run.Phase == Phase.Result)
+                {
+                    Assert.AreEqual("Battle lost", _router.Round.Hud.StatusText);
+                    results++;
                     _router.Round.PrimaryButton.onClick.Invoke();
                 }
                 else if (!run.Players[0].Ready)
@@ -176,11 +184,13 @@ namespace ToyLine.Game.Tests
                 yield return null;
             }
             Assert.AreEqual(Phase.Lost, _router.Run.Phase);
+            Assert.Greater(fightFrames, 0, "The fights were shown");
             Assert.AreEqual(cfg.Lives, _router.Run.Round, "Each empty round costs a spring");
-            Assert.AreEqual(cfg.Lives - 1, battles, "Continue after every battle but the last");
+            Assert.AreEqual(cfg.Lives - 1, results, "Continue after every fight but the last");
             Assert.IsTrue(_router.Run.History.All(r => r.BuildTicks == cfg.Build.ReadyMinTicks), "Ready ends Build at the minimum");
-            Assert.AreSame(_router.Round, _router.Active, "The last battle is shown before the end screen");
+            Assert.AreSame(_router.Round, _router.Active, "The last fight is shown before the end screen");
             Assert.AreEqual("Battle lost", _router.Round.Hud.StatusText);
+            Assert.AreSame(_router.Round.Hud.ContinueButton, _router.Round.PrimaryButton);
             _router.Round.PrimaryButton.onClick.Invoke();
             yield return null;
             Assert.AreSame(_router.End, _router.Active);

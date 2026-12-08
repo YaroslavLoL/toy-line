@@ -6,8 +6,8 @@ namespace ToyLine.Game
 {
     /// <summary>
     /// Hosting: the <see cref="NetHost"/> owns the lobby and the run, the <see cref="GameClock"/> ticks it 20 times a
-    /// second in Build, and the local player is player 0, whose commands apply at once. The constructor starts
-    /// listening: a <see cref="System.Net.Sockets.SocketException"/> means the port is taken.
+    /// second in Build and the fight, and the local player is player 0, whose commands apply at once. The constructor starts
+    /// listening: a <see cref="System.Net.Sockets.SocketException"/> means the port is taken. It also ticks the fight.
     /// </summary>
     public sealed class HostSession : GameSession
     {
@@ -17,7 +17,7 @@ namespace ToyLine.Game
             : base(data)
         {
             Transport = transport;
-            Net = new NetHost(transport, data.Balance, data.Catalog, GameVersion.DataHash(data), GameVersion.Probe(data), name);
+            Net = new NetHost(transport, data.Rules, GameVersion.DataHash(data), GameVersion.Probe(data), name);
             Net.Pinged += p => { if (p.Player != LocalPlayer) Pinged(p); };
             _clock = new GameClock(() => Net.Run, Net.Tick, data.Balance.TicksPerSecond);
             var multi = transport as MultiTransport;
@@ -92,12 +92,8 @@ namespace ToyLine.Game
         public override void Continue() { Net.Vote(VoteKind.Continue, true); }
 
         public override int ContinueVotes { get { return Net.ContinueVotes.Count; } }
-        public override int FastVotes { get { return Net.FastVotes.Count; } }
         public override int Voters { get { return Net.Voters; } }
         public override bool VotedContinue { get { return Contains(Net.ContinueVotes, LocalPlayer); } }
-        public override bool VotedFast { get { return Contains(Net.FastVotes, LocalPlayer); } }
-        public override bool Fast { get { return Net.Fast; } }
-        public override void VoteFast(bool on) { Net.Vote(VoteKind.Fast, on); }
         public override IReadOnlyDictionary<int, Cursor> Cursors { get { return Net.Cursors; } }
 
         protected override void WriteCursor(int x, int y, string held, int stars) { Net.SendCursor(x, y, held, stars); }

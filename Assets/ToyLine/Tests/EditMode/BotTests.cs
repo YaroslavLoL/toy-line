@@ -9,7 +9,7 @@ namespace ToyLine.Core.Tests
     {
         private static RunSession New(int players = 1, ulong seed = 1)
         {
-            return new RunSession(seed, players, Config, Catalog);
+            return new RunSession(seed, players, TestData.Rules);
         }
 
         private static void Hold(RunSession s, int player, string id, int stars = 1)
@@ -182,18 +182,6 @@ namespace ToyLine.Core.Tests
             Same(Command.PlaceOnFrame(0, 0, 0), Next(bot, s));
         }
 
-        [Test]
-        public void SynergyBotMovesItsGuardToTheFront()
-        {
-            var s = New();
-            Put(s, 0, "bear_head", 0);
-            Put(s, 0, "plush_belly", 0);
-            Put(s, 0, "cork_popper", 0);
-            var guard = s.Toys[0];
-            Assert.IsTrue(s.Apply(Command.MoveToy(0, guard.ToyId, 2, 3)).Accepted);
-            Same(Command.MoveToy(0, guard.ToyId, Config.Board.TeamColumns - 1, 0), Next(new SynergyBot(Family.Plush), s));
-        }
-
         // ---------------------------------------------------------------- runner
 
         [Test]
@@ -206,7 +194,7 @@ namespace ToyLine.Core.Tests
                     for (ulong seed = 1; seed <= 3; seed++)
                     {
                         int rejected;
-                        var s = BotRunner.Play(seed, BotRunner.Team(kind, players, seed), seed + 100, Config, Catalog, out rejected);
+                        var s = BotRunner.Play(seed, BotRunner.Team(kind, players, seed), seed + 100, TestData.Rules, out rejected);
                         Assert.IsTrue(s.IsOver, kind);
                         Assert.AreEqual(0, rejected, kind + " " + players + "p seed " + seed);
                         Assert.Greater(s.Log.Count, 0);
@@ -218,8 +206,8 @@ namespace ToyLine.Core.Tests
         [Test]
         public void BotsReactNoFasterThanTheirDelay()
         {
-            var s = BotRunner.Play(5, BotRunner.Team("greedy", 2, 5), 7, Config, Catalog);
-            foreach (var group in s.Log.GroupBy(l => l.Round.ToString() + "/" + l.Command.Player))
+            var s = BotRunner.Play(5, BotRunner.Team("greedy", 2, 5), 7, TestData.Rules);
+            foreach (var group in s.Log.Where(l => l.Phase == Phase.Build && l.Command.Type != CommandType.Autopilot).GroupBy(l => l.Round.ToString() + "/" + l.Command.Player))
             {
                 var ticks = group.Select(l => l.Tick).ToList();
                 for (int i = 1; i < ticks.Count; i++)
@@ -241,9 +229,12 @@ namespace ToyLine.Core.Tests
             for (ulong seed = 1; seed <= 100; seed++)
             {
                 int players = (int)(seed % 4) + 1;
-                var a = BotRunner.Play(seed, BotRunner.Team("synergy", players, seed), seed * 31, Config, Catalog);
-                var b = BotRunner.Play(seed, BotRunner.Team("synergy", players, seed), seed * 31, Config, Catalog);
-                var replay = RunSession.Replay(seed, players, Config, Catalog, a.Log);
+                var scripted = new bool[players];
+                scripted[0] = seed % 2 == 0;
+                int rejected;
+                var a = BotRunner.Play(seed, BotRunner.Team("synergy", players, seed), seed * 31, TestData.Rules, out rejected, scripted);
+                var b = BotRunner.Play(seed, BotRunner.Team("synergy", players, seed), seed * 31, TestData.Rules, out rejected, scripted);
+                var replay = RunSession.Replay(seed, players, TestData.Rules, a.Log);
                 Assert.AreEqual(a.StateHash(), b.StateHash(), "seed " + seed);
                 Assert.AreEqual(a.StateHash(), replay.StateHash(), "replay, seed " + seed);
             }

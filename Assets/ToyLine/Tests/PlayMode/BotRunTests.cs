@@ -9,19 +9,21 @@ using UnityEngine.TestTools;
 namespace ToyLine.Game.Tests
 {
     /// <summary>
-    /// M0-T9: whole runs through the real screens. A bot plays the local player through <see cref="ICommandSink"/>
-    /// (the way the mouse does), the <see cref="GameClock"/> ticks the run, and the HUD buttons move between rounds.
-    /// The run must end exactly as <see cref="BotRunner.Play(ulong, System.Collections.Generic.IReadOnlyList{IBuildPolicy}, ulong, BalanceConfig, PartCatalog)"/>
-    /// ends it in Core.
+    /// M0-T9: whole runs through the real screens. A bot builds for the local player through <see cref="ICommandSink"/>
+    /// (the way the mouse does), the round screen puts the hero on autopilot (until A5), the <see cref="GameClock"/>
+    /// ticks Build and the fights, and the HUD buttons move between rounds. The run must end exactly as
+    /// <see cref="BotRunner.Play(ulong, System.Collections.Generic.IReadOnlyList{IBuildPolicy}, ulong, Rules)"/> ends it in Core.
     /// </summary>
     public class BotRunTests
     {
         /// <summary>SynergyBot (Wood, seed % 3) wins this seed with 3 springs left (found with the bot simulation).</summary>
         public const ulong WinSeed = 5;
         /// <summary>RandomBot loses its last spring in round 12 on this seed.</summary>
-        public const ulong LoseSeed = 2;
+        public const ulong LoseSeed = 3;
 
         private const float GameSpeed = 100f;
+        /// <summary>Fights watched frame by frame run at this speed.</summary>
+        private const float WatchSpeed = 8f;
         private const float RunSeconds = 180f;
 
         private ScreenRouter _router;
@@ -58,8 +60,8 @@ namespace ToyLine.Game.Tests
         }
 
         /// <summary>
-        /// Every battle of a run is played out on the screen at ×2 (no skipping), and what the screen ends on is Core's
-        /// battle: the same checksum and event count, dead units gone, live units on their cells, and the right result.
+        /// Every fight of a run is watched on the screen frame by frame: a tile for each fighter, each where its fighter
+        /// is, the fallen gone, and the result on the HUD.
         /// </summary>
         [UnityTest]
         public IEnumerator ScreenRecordsMatchCore()
@@ -71,7 +73,7 @@ namespace ToyLine.Game.Tests
         private IEnumerator PlayRun(ulong seed, string kind, bool watchBattles)
         {
             var data = _router.Data;
-            var expected = BotRunner.Play(seed, BotRunner.Team(kind, 1, seed), seed, data.Balance, data.Catalog);
+            var expected = BotRunner.Play(seed, BotRunner.Team(kind, 1, seed), seed, data.Rules);
 
             _router.NewRun(seed);
             var run = _router.Run;
@@ -85,11 +87,10 @@ namespace ToyLine.Game.Tests
             {
                 Assert.Less(Time.realtimeSinceStartup, deadline, "The run did not end in time (round " + run.Round + ", " + run.Phase + ")");
                 Assert.AreSame(round, _router.Active, "Only the round screen until the end");
-                if (run.Phase != Phase.Build && round.Replay != null && round.Replay.Report == run.LastBattle)
+                if (run.Phase == Phase.Battle && watchBattles) yield return WatchFight(round, run, deadline);
+                if (run.Phase == Phase.Result || round.Holds)
                 {
-                    if (watchBattles) yield return WatchBattle(round, run, deadline);
-                    else round.FinishBattle();
-                    Assert.IsTrue(round.Replay.IsDone);
+                    Assert.IsTrue(round.Hud.ContinueButton.gameObject.activeSelf || !watchBattles, "Continue after the fight");
                     round.Hud.ContinueButton.onClick.Invoke();
                     _battlesShown++;
                 }
@@ -102,36 +103,41 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(expected.Round, run.Round);
             Assert.AreEqual(expected.Lives, run.Lives);
             Assert.AreEqual(expected.Log.Count, run.Log.Count);
+            Assert.IsTrue(run.Players[0].Autopilot, "The screen put the hero on autopilot");
             CollectionAssert.AreEqual(expected.History.Select(h => h.Won + "/" + h.BattleTicks + "/" + h.Toys).ToList(),
                 run.History.Select(h => h.Won + "/" + h.BattleTicks + "/" + h.Toys).ToList());
             Assert.AreEqual(run.History.Count, _battlesShown, "Every battle, the final one too, was shown and dismissed");
         }
 
-        private IEnumerator WatchBattle(RoundScreen round, RunSession run, float deadline)
+        private IEnumerator WatchFight(RoundScreen round, RunSession run, float deadline)
         {
-            var replay = round.Replay;
-            var result = replay.Result;
-            round.Hud.Speed2Button.onClick.Invoke();
-            Assert.AreEqual(2f, round.BattleSpeed);
-            Assert.AreEqual(replay.Units.Count, round.Table.UnitTiles, "One tile per unit");
-            while (!replay.IsDone)
+            var fight = run.Fight;
+            string where = "round " + run.Round;
+            _router.GameSpeed = WatchSpeed;
+            while (run.Phase == Phase.Battle)
             {
-                Assert.Less(Time.realtimeSinceStartup, deadline, "The battle of round " + run.Round + " did not finish");
+                Assert.Less(Time.realtimeSinceStartup, deadline, "The fight of " + where + " did not finish");
                 yield return null;
+                Assert.AreEqual(fight.Fighters.Count, round.Table.UnitTiles, "One tile per fighter, " + where);
+                Assert.IsFalse(round.Hud.ContinueButton.gameObject.activeSelf, "No Continue during the fight");
+                CheckTiles(round, fight, where);
             }
-            float settle = Time.time + 1f; // one second of game time: deaths finish fading out
-            while (Time.time < settle) yield return null;
+            yield return null;
+            CheckTiles(round, fight, where);
+            Assert.AreEqual(Strings.Get(fight.Result.TeamWon ? "hud.battle_won" : "hud.battle_lost"), round.Hud.StatusText, where);
+            Assert.IsTrue(round.Hud.ContinueButton.gameObject.activeSelf, "Continue appears when the fight ends");
+            _router.GameSpeed = GameSpeed;
+        }
 
-            string where = "round " + replay.Report.Round;
-            Assert.AreEqual(result.Checksum, replay.Checksum(), "Checksum of the battle on screen, " + where);
-            Assert.AreEqual(result.Events.Count, replay.EventsPlayed, where);
-            foreach (var u in replay.Units)
+        /// <summary>Every fighter still in it has its tile at its spot; the fallen are gone.</summary>
+        private static void CheckTiles(RoundScreen round, ArenaSim fight, string where)
+        {
+            foreach (var f in fight.Fighters)
             {
-                Assert.AreEqual(u.Alive, round.Table.IsUnitVisible(u.Id), "Unit " + u.Id + " visible = alive, " + where);
-                if (u.Alive) Assert.AreEqual(new Vector2(u.X, u.Y), round.Table.UnitCell(u.Id), "Unit " + u.Id + " cell, " + where);
+                bool inIt = f.Hp > 0 || f.Down;
+                Assert.AreEqual(inIt, round.Table.IsUnitVisible(f.Id), "Fighter " + f.Id + " shown = still in, " + where);
+                if (inIt) Assert.AreEqual(new Vector2(f.X, f.Y), round.Table.UnitPoint(f.Id), "Fighter " + f.Id + " spot, " + where);
             }
-            Assert.AreEqual(Strings.Get(result.TeamWon ? "hud.battle_won" : "hud.battle_lost"), round.Hud.StatusText, where);
-            Assert.IsTrue(round.Hud.ContinueButton.gameObject.activeSelf, "Continue appears when the battle ends");
         }
 
         /// <summary>
@@ -161,6 +167,7 @@ namespace ToyLine.Game.Tests
 
             private void Act()
             {
+                if (_run.Phase != Phase.Build) return;
                 if (_run.BuildTick == 0) _due = Delay();
                 if (_run.BuildTick < _due) return;
                 var command = _bot.Next(_run, _sink.LocalPlayer, ref _rng);

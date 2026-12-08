@@ -11,7 +11,10 @@ using ToyLine.Core;
 
 namespace ToyLine.Cli
 {
-    /// <summary>`sim`: whole runs played by bots, the brief's §5 targets checked, Reports/balance.md and balance.csv written.</summary>
+    /// <summary>
+    /// `sim`: whole runs played by bots with AI heroes, the arena targets of plan A4 (docs/m15-arena-tasks.md) checked,
+    /// Reports/balance.md and balance.csv written.
+    /// </summary>
     internal static class Sim
     {
         public static readonly string[] AllBots = { "random", "greedy", "synergy" };
@@ -34,8 +37,9 @@ namespace ToyLine.Cli
             public IEnumerable<RoundRecord> Battles { get { return Runs.SelectMany(r => r.Rounds).Where(b => b.Toys > 0); } }
         }
 
-        public static int Run(PartCatalog cat, BalanceConfig cfg, int runs, int[] players, ulong seed, string outDir, string[] bots, bool quiet)
+        public static int Run(Rules rules, int runs, int[] players, ulong seed, string outDir, string[] bots, int determinismRuns, bool quiet)
         {
+            var cfg = rules.Balance;
             var sw = Stopwatch.StartNew();
             var groups = new List<Group>();
             foreach (var bot in bots)
@@ -50,7 +54,7 @@ namespace ToyLine.Cli
                         ulong policySeed = Rng.Derive(seed, p, i, 1);
                         var team = BotRunner.Team(bot, p, runSeed);
                         int rejected;
-                        var s = BotRunner.Play(runSeed, team, policySeed, cfg, cat, out rejected);
+                        var s = BotRunner.Play(runSeed, team, policySeed, rules, out rejected);
                         outcomes[i] = new Outcome
                         {
                             Won = s.Phase == Phase.Won,
@@ -67,12 +71,11 @@ namespace ToyLine.Cli
                         ? "  T/P/W " + string.Join("/", Families.All.Select(f => WinPct(g.Runs.Where(r => r.Family == f)).ToString("0")))
                         : "";
                     var gBattles = g.Battles.ToList();
-                    Console.WriteLine("{0,-8} {1}p: wins {2,5:0.0}%  battle {3,4:0.0} s  timeouts {4,4:0.0}%  lose/round{5}{6}  ({7:0.0} s)",
+                    Console.WriteLine("{0,-8} {1}p: wins {2,5:0.0}%  fight {3,4:0.0} s  timeouts {4,4:0.0}%  lose/round{5}{6}  ({7:0.0} s)",
                         bot, p, WinPct(g.Runs), BattleMedianSeconds(gBattles, cfg), TimeoutPct(gBattles), string.Join("", lossLine), families, sw.Elapsed.TotalSeconds);
                 }
             }
-            int determinismRuns = 1000;
-            int mismatches = Determinism(cat, cfg, seed, determinismRuns);
+            int mismatches = Determinism(rules, seed, determinismRuns);
             Console.WriteLine("determinism: {0} SynergyBot runs ×2 + Replay, {1} mismatches  ({2:0.0} s)", determinismRuns, mismatches, sw.Elapsed.TotalSeconds);
             sw.Stop();
 
@@ -90,20 +93,24 @@ namespace ToyLine.Cli
         }
 
         /// <summary>
-        /// Brief §5: SynergyBot runs (1–4 players in turn), each played twice and rebuilt from its log with
-        /// <see cref="RunSession.Replay"/>; returns how many did not end in the same state.
+        /// SynergyBot runs (1–4 players in turn; in every other run player 0's hero follows <see cref="ScriptedPilot"/>,
+        /// so intents are in the log), each played twice and rebuilt from its log with <see cref="RunSession.Replay"/>;
+        /// returns how many did not end in the same state.
         /// </summary>
-        private static int Determinism(PartCatalog cat, BalanceConfig cfg, ulong seed, int runs)
+        private static int Determinism(Rules rules, ulong seed, int runs)
         {
             int mismatches = 0;
             Parallel.For(0, runs, i =>
             {
-                int players = i % cfg.MaxPlayers + 1;
+                int players = i % rules.Balance.MaxPlayers + 1;
                 ulong runSeed = Rng.Derive(seed, 0xD7, i);
                 ulong policySeed = Rng.Derive(seed, 0xD7, i, 1);
-                var a = BotRunner.Play(runSeed, BotRunner.Team("synergy", players, runSeed), policySeed, cfg, cat);
-                var b = BotRunner.Play(runSeed, BotRunner.Team("synergy", players, runSeed), policySeed, cfg, cat);
-                var replay = RunSession.Replay(runSeed, players, cfg, cat, a.Log);
+                var scripted = new bool[players];
+                scripted[0] = i % 2 == 1;
+                int rejected;
+                var a = BotRunner.Play(runSeed, BotRunner.Team("synergy", players, runSeed), policySeed, rules, out rejected, scripted);
+                var b = BotRunner.Play(runSeed, BotRunner.Team("synergy", players, runSeed), policySeed, rules, out rejected, scripted);
+                var replay = RunSession.Replay(runSeed, players, rules, a.Log);
                 if (a.StateHash() != b.StateHash() || a.StateHash() != replay.StateHash()) Interlocked.Increment(ref mismatches);
             });
             return mismatches;
@@ -185,32 +192,8 @@ namespace ToyLine.Cli
             var list = new List<Target>();
             Func<string, int, Group> find = (bot, p) => groups.FirstOrDefault(g => g.Bot == bot && g.Players == p);
 
-            var random1 = find("random", 1);
-            var greedy1 = find("greedy", 1);
-            var synergy1 = find("synergy", 1);
-            var median = random1 == null ? null : MedianLossRound(random1);
-            list.Add(new Target
-            {
-                Name = "RandomBot solo: median losing round 4–6",
-                Value = median.HasValue ? median.Value.ToString("0.#") : "—",
-                Pass = median.HasValue ? median >= 4 && median <= 6 : (bool?)null,
-            });
-            list.Add(WinTarget("RandomBot solo: wins < 2%", random1, 0, 2, true));
-            list.Add(WinTarget("GreedyBot solo: wins 10–25%", greedy1, 10, 25, false));
-            list.Add(WinTarget("SynergyBot solo: wins 35–55%", synergy1, 35, 55, false));
-
-            foreach (int p in new[] { 2, 3, 4 })
-            {
-                var team = find("synergy", p);
-                bool ok = team != null && synergy1 != null;
-                double diff = ok ? WinPct(team.Runs) - WinPct(synergy1.Runs) : 0;
-                list.Add(new Target
-                {
-                    Name = "SynergyBot × " + p + ": wins within ±10 pp of solo",
-                    Value = ok ? Signed(diff) + " pp" : "—",
-                    Pass = ok ? Math.Abs(diff) <= 10 : (bool?)null,
-                });
-            }
+            foreach (int p in new[] { 1, 2, 3, 4 })
+                list.Add(WinTarget("SynergyBot × " + p + " with AI heroes: wins 15–35%", find("synergy", p), 15, 35, false));
 
             var synergyRuns = groups.Where(g => g.Bot == "synergy").SelectMany(g => g.Runs).ToList();
             if (synergyRuns.Count > 0)
@@ -249,9 +232,9 @@ namespace ToyLine.Cli
             double battleMedian = BattleMedianSeconds(battles, cfg);
             list.Add(new Target
             {
-                Name = "Median battle 15–35 s (all bots, team ≥ 1 toy)",
+                Name = "Median fight 25–50 s with the 3 s countdown (all bots, team ≥ 1 toy)",
                 Value = battleMedian.ToString("0.0") + " s",
-                Pass = battles.Count > 0 ? battleMedian >= 15 && battleMedian <= 35 : (bool?)null,
+                Pass = battles.Count > 0 ? battleMedian >= 25 && battleMedian <= 50 : (bool?)null,
             });
             double timeouts = TimeoutPct(battles);
             list.Add(new Target { Name = "Timeouts < 5%", Value = timeouts.ToString("0.0") + "%", Pass = battles.Count > 0 ? timeouts < 5 : (bool?)null });
@@ -281,7 +264,7 @@ namespace ToyLine.Cli
 
             list.Add(new Target
             {
-                Name = "Determinism: " + determinismRuns + " SynergyBot runs (1–4 players), each twice and through Replay, end in the same state",
+                Name = "Determinism: " + determinismRuns + " SynergyBot runs (1–4 players, half with a scripted hero), each twice and through Replay, end in the same state",
                 Value = mismatches + " mismatches",
                 Pass = mismatches == 0,
             });
@@ -313,10 +296,10 @@ namespace ToyLine.Cli
             sb.AppendLine(string.Format("Core {0} · seed {1} · {2} runs per bot and team size ({3} players) · {4} runs + {5} determinism runs in {6}",
                 CoreInfo.Version, seed, runs, string.Join(", ", players), groups.Sum(g => g.Runs.Count), determinismRuns, Duration(elapsed)));
             sb.AppendLine();
-            sb.AppendLine("Generated by `dotnet run -c Release --project dotnet/ToyLine.Cli -- sim`. Bots react every 12–24 ticks (0.6–1.2 s).");
+            sb.AppendLine("Generated by `dotnet run -c Release --project dotnet/ToyLine.Cli -- sim`. Bots react every 12–24 ticks (0.6–1.2 s) in Build; in fights the AI drives every hero, as it does a hero whose player left. These are estimates: a person steering a hero with the dash should do better than the AI.");
             sb.AppendLine();
 
-            sb.AppendLine("## Targets (brief §5)");
+            sb.AppendLine("## Targets (plan A4, docs/m15-arena-tasks.md)");
             sb.AppendLine();
             sb.AppendLine("| Target | Value | |");
             sb.AppendLine("|---|---|---|");
@@ -326,9 +309,9 @@ namespace ToyLine.Cli
 
             sb.AppendLine("## Bots");
             sb.AppendLine();
-            sb.AppendLine("Battles count only when the team has at least one toy. Synergy: share of those battles with the family at level 1 or more.");
+            sb.AppendLine("Fights count only when the team has at least one toy. Synergy: share of those fights with the family at level 1 or more.");
             sb.AppendLine();
-            sb.AppendLine("| Bot | Players | Wins | Median losing round | Mean rounds played | Median battle | Timeouts | Tin / Plush / Wood synergy | Toys at the last battle |");
+            sb.AppendLine("| Bot | Players | Wins | Median losing round | Mean rounds played | Median fight | Timeouts | Tin / Plush / Wood synergy | Toys at the last fight |");
             sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
             foreach (var g in groups)
             {

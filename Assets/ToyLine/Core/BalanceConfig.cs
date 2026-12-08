@@ -33,22 +33,12 @@ namespace ToyLine.Core
         public List<ByRound<int[]>> StarWeights;
     }
 
-    public sealed class BoardConfig
-    {
-        public int Columns;
-        public int Rows;
-        /// <summary>The team stands in columns 0..TeamColumns-1, the enemy in the rest.</summary>
-        public int TeamColumns;
-    }
-
+    /// <summary>What every fight shares with the toys' stats (the arena's own numbers are in <see cref="ArenaConfig"/>).</summary>
     public sealed class BattleConfig
     {
-        public int MaxTicks;
+        /// <summary>The AI picks its target again this often.</summary>
         public int RetargetTicks;
         public int RegenTicks;
-        /// <summary>An enemy within this distance of a living Guard attacks the nearest Guard.</summary>
-        public int GuardRadius;
-        public int AuraRadius;
         /// <summary>Attack interval multiplier (percent) under a Drum's aura.</summary>
         public int AuraIntervalPercent;
         public int MinInterval;
@@ -75,6 +65,8 @@ namespace ToyLine.Core
         public int[] PlayerScalePercent;
         /// <summary>Boss HP and damage by player count, %: one boss has to threaten a bigger team, not only last longer.</summary>
         public int[] BossScalePercent;
+        /// <summary>The army fields up to the team's toy limit × players × this percent toys (fewer if its grid is full).</summary>
+        public int ToyCapPercent;
         public int SecondFamilyChancePercent;
         /// <summary>Chance per part to come from the primary family / the secondary family; the rest is any family.</summary>
         public int PrimaryPercent;
@@ -112,8 +104,7 @@ namespace ToyLine.Core
         public BeltConfig Belt;
         /// <summary>Toys a player may field, by round.</summary>
         public List<ByRound<int>> ToyLimit;
-        public BoardConfig Board;
-        /// <summary>The arena fight (M1.5). Optional until the grid battle goes (A4); then required.</summary>
+        /// <summary>The arena fight (M1.5).</summary>
         public ArenaConfig Arena;
         public HeroConfig Hero;
         public BattleConfig Battle;
@@ -185,11 +176,18 @@ namespace ToyLine.Core
                 CheckTable(e, "belt.starWeights", Belt.StarWeights, w => w != null && w.Length == PartCatalog.MaxStars);
             }
             CheckTable(e, "toyLimit", ToyLimit, v => v >= 1);
-            if (Board == null || Board.Columns < 2 || Board.Rows < 1 || Board.TeamColumns < 1 || Board.TeamColumns >= Board.Columns) e.Add("board invalid");
-            if (Arena != null) e.AddRange(Arena.Validate());
-            if (Hero != null) e.AddRange(Hero.Validate());
-            if ((Arena == null) != (Hero == null)) e.Add("arena and hero come together");
-            if (Battle == null || Battle.MaxTicks < 1 || Battle.RetargetTicks < 1 || Battle.RegenTicks < 1 || Battle.MinInterval < 1) e.Add("battle invalid");
+            if (Arena == null) e.Add("arena missing");
+            else
+            {
+                var arena = Arena.Validate();
+                e.AddRange(arena);
+                if (arena.Count == 0 && ToyLimit != null)
+                    foreach (var row in ToyLimit)
+                        if (row.Value > 1 + Formation.MaxHelpers(Arena)) e.Add("toyLimit from round " + row.FromRound + ": more toys than the start zone holds");
+            }
+            if (Hero == null) e.Add("hero missing");
+            else e.AddRange(Hero.Validate());
+            if (Battle == null || Battle.RetargetTicks < 1 || Battle.RegenTicks < 1 || Battle.MinInterval < 1) e.Add("battle invalid");
             if (Synergy == null) e.Add("synergy missing");
             else
             {
@@ -201,6 +199,7 @@ namespace ToyLine.Core
             }
             if (Army == null || Army.PlayerScalePercent == null || Army.PlayerScalePercent.Length < MaxPlayers) e.Add("army.playerScalePercent needs one entry per player count");
             if (Army == null || Army.BossScalePercent == null || Army.BossScalePercent.Length < MaxPlayers) e.Add("army.bossScalePercent needs one entry per player count");
+            if (Army != null && Army.ToyCapPercent < 1) e.Add("army.toyCapPercent < 1");
             if (Bosses != null)
             {
                 foreach (var b in Bosses)

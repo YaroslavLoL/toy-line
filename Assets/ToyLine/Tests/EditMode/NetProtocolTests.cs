@@ -11,14 +11,14 @@ namespace ToyLine.Core.Tests
     public class NetProtocolTests
     {
         /// <summary>
-        /// The probe of the frozen fixtures (rules-parts.json, rules-balance.json). The same value must come out of
+        /// The probe of the frozen fixtures (rules-parts.json, rules-balance.json, rules-arenas.json). The same value must come out of
         /// `dotnet test` (Linux, .NET 8) and Unity EditMode (macOS, Mono); a different value means this runtime does not
         /// simulate like the others, and players on it could not play together.
         /// </summary>
-        public const ulong GoldenProbe = 2656220977677279995UL;
+        public const ulong GoldenProbe = 11659511546499285088UL;
 
-        /// <summary><see cref="DataHash"/> of the two frozen fixtures.</summary>
-        public const ulong GoldenFixturesHash = 14931180681902749581UL;
+        /// <summary><see cref="DataHash"/> of the three frozen fixtures.</summary>
+        public const ulong GoldenFixturesHash = 5272289363206926980UL;
 
         private static string Fixture(string name) { return File.ReadAllText(Path.Combine(TestData.FixturesDir, name)); }
 
@@ -46,16 +46,25 @@ namespace ToyLine.Core.Tests
             yield return new CmdResult { Seq = 7, Accepted = false, Reason = "snatched" };
             yield return new Step
             {
-                Round = 3, BuildTick = 120, HashAfter = 12345678901234567890UL,
-                Commands = new List<Command> { Command.Grab(0, 41), Command.MoveToy(2, 5, 4, 1), Command.SetReady(1, true), Command.Scrap(3) },
+                Round = 3, Tick = 120, HashAfter = 12345678901234567890UL,
+                Commands = new List<Command> { Command.Grab(0, 41), Command.ScrapToy(2, 5), Command.SetReady(1, true), Command.Scrap(3) },
             };
-            yield return new Step { Round = 1, BuildTick = 0, Commands = new List<Command>() };
+            yield return new Step
+            {
+                Round = 5, Phase = Phase.Battle, Tick = 431,
+                Commands = new List<Command>
+                {
+                    Command.Steer(0, new Intent { MoveX = -707, MoveY = 707, AimX = 15999, AimY = 1, Attack = true, Dash = true, Wind = true }),
+                    Command.SetAutopilot(1, true), Command.Leave(2),
+                },
+            };
+            yield return new Step { Round = 1, Tick = 0, Commands = new List<Command>() };
             yield return new Continue { Round = 6 };
-            yield return new Vote { Kind = VoteKind.Fast, On = true };
-            yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Fast = new List<int>(), Voters = 3 };
+            yield return new Vote { Kind = VoteKind.Continue, On = true };
+            yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Voters = 3 };
             yield return new PlayerLeft { Player = 3 };
             yield return new Checksum { Round = 12, Battle = 1UL, State = ulong.MaxValue - 1 };
-            yield return new ResyncRequest { Round = 4, BuildTick = 640 };
+            yield return new ResyncRequest { Round = 4, Phase = Phase.Battle, Tick = 640 };
             yield return new Snapshot { State = "{\"round\":4,\"text\":\"a \\\"quoted\\\" value\"}" };
             yield return new Cursor { Player = 1, X = 1919, Y = 0, Held = "saw", Stars = 3 };
             yield return new Ping { Player = 2, Target = PingTarget.Toy, Id = 9, X = 4, Y = 5 };
@@ -92,7 +101,7 @@ namespace ToyLine.Core.Tests
 
             var step = (Step)Wire.Read(Wire.Write(new Step
             {
-                Round = 2, BuildTick = 33, HashAfter = 0UL,
+                Round = 2, Tick = 33, HashAfter = 0UL,
                 Commands = new List<Command> { Command.PlaceOnToy(1, 17), Command.Grab(0, 0) },
             }));
             Assert.AreEqual(0UL, step.HashAfter, "A hash of 0 is kept: only null is left out");
@@ -103,15 +112,21 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(CommandType.Grab, step.Commands[1].Type);
             Assert.AreEqual(0, step.Commands[1].InstanceId);
 
-            var noHash = (Step)Wire.Read(Wire.Write(new Step { Round = 1, BuildTick = 1, Commands = new List<Command>() }));
+            var noHash = (Step)Wire.Read(Wire.Write(new Step { Round = 1, Tick = 1, Commands = new List<Command>() }));
             Assert.IsNull(noHash.HashAfter);
+
+            var aim = new Intent { MoveX = -1000, MoveY = 0, AimX = 8000, AimY = 4500, Attack = true };
+            var fight = (Step)Wire.Read(Wire.Write(new Step { Round = 7, Phase = Phase.Battle, Tick = 9, Commands = new List<Command> { Command.Steer(1, aim) } }));
+            Assert.AreEqual(Phase.Battle, fight.Phase);
+            Assert.AreEqual(CommandType.Intent, fight.Commands[0].Type);
+            Assert.AreEqual(aim, fight.Commands[0].Intent.Value);
         }
 
         [Test]
         public void DefaultsAreLeftOutToKeepMessagesSmall()
         {
-            Assert.AreEqual("{\"t\":\"Step\",\"round\":1,\"buildTick\":5,\"commands\":[]}",
-                Wire.Write(new Step { Round = 1, BuildTick = 5, Commands = new List<Command>() }));
+            Assert.AreEqual("{\"t\":\"Step\",\"round\":1,\"tick\":5,\"commands\":[]}",
+                Wire.Write(new Step { Round = 1, Phase = Phase.Build, Tick = 5, Commands = new List<Command>() }));
             Assert.AreEqual("{\"t\":\"Cursor\",\"player\":2,\"x\":960,\"y\":540}", Wire.Write(new Cursor { Player = 2, X = 960, Y = 540 }));
         }
 
@@ -153,15 +168,15 @@ namespace ToyLine.Core.Tests
         [Test]
         public void FixturesHashIsGolden()
         {
-            Assert.AreEqual(GoldenFixturesHash, DataHash.Of(Fixture("rules-parts.json"), Fixture("rules-balance.json")),
+            Assert.AreEqual(GoldenFixturesHash, DataHash.Of(Fixture("rules-parts.json"), Fixture("rules-balance.json"), Fixture("rules-arenas.json")),
                 "DataHash of the frozen fixtures changed: the canonical form or FNV changed (protocol change: bump Protocol.Version)");
         }
 
         [Test]
         public void ProbeIsGoldenOnEveryRuntime()
         {
-            ulong probe = DeterminismProbe.Compute(TestData.NewRulesConfig(), TestData.RulesCatalog);
-            Assert.AreEqual(probe, DeterminismProbe.Compute(TestData.NewRulesConfig(), TestData.RulesCatalog), "same runtime, same probe");
+            ulong probe = DeterminismProbe.Compute(TestData.FrozenRules());
+            Assert.AreEqual(probe, DeterminismProbe.Compute(TestData.FrozenRules()), "same runtime, same probe");
             Assert.AreEqual(GoldenProbe, probe, "This runtime simulates the frozen run differently: online play with other platforms would desync");
         }
 
@@ -169,9 +184,9 @@ namespace ToyLine.Core.Tests
         public void ProbeSeesARuleChange()
         {
             var config = TestData.NewRulesConfig();
-            ulong probe = DeterminismProbe.Compute(config, TestData.RulesCatalog);
+            ulong probe = DeterminismProbe.Compute(TestData.FrozenRules(config));
             config.Lives += 1;
-            Assert.AreNotEqual(probe, DeterminismProbe.Compute(config, TestData.RulesCatalog));
+            Assert.AreNotEqual(probe, DeterminismProbe.Compute(TestData.FrozenRules(config)));
         }
     }
 }

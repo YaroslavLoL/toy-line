@@ -1,12 +1,12 @@
 {
   "parts": [
     { "id": "knight_helmet", "name": "Knight Helmet", "family": "Tin",   "slot": "Head", "behavior": "Brawler", "armorBonus": 1 },
-    { "id": "bear_head",     "name": "Bear Head",     "family": "Plush", "slot": "Head", "behavior": "Guard",   "hpBonus": 35 },
+    { "id": "bear_head",     "name": "Bear Head",     "family": "Plush", "slot": "Head", "behavior": "Guard",   "hpBonus": 49 },
     { "id": "owl_head",      "name": "Owl Head",      "family": "Wood",  "slot": "Head", "behavior": "Sniper",  "damageBonus": 3 },
 
-    { "id": "tin_can",       "name": "Tin Can",       "family": "Tin",   "slot": "Body", "hp": 110, "armor": 1, "moveTicks": 14 },
-    { "id": "plush_belly",   "name": "Plush Belly",   "family": "Plush", "slot": "Body", "hp": 180, "moveTicks": 12, "regen": 1 },
-    { "id": "wood_block",    "name": "Wood Block",    "family": "Wood",  "slot": "Body", "hp": 100, "moveTicks": 8 },
+    { "id": "tin_can",       "name": "Tin Can",       "family": "Tin",   "slot": "Body", "hp": 154, "armor": 1, "moveTicks": 14 },
+    { "id": "plush_belly",   "name": "Plush Belly",   "family": "Plush", "slot": "Body", "hp": 252, "moveTicks": 12, "regen": 1 },
+    { "id": "wood_block",    "name": "Wood Block",    "family": "Wood",  "slot": "Body", "hp": 140, "moveTicks": 8 },
 
     { "id": "saw",           "name": "Saw",           "family": "Tin",   "slot": "Tool", "kind": "Attack", "damage": 6,  "range": 1, "interval": 10 },
     { "id": "hammer",        "name": "Hammer",        "family": "Tin",   "slot": "Tool", "kind": "Attack", "damage": 20, "range": 1, "interval": 30 },

@@ -21,7 +21,7 @@ namespace ToyLine.Core.Net
 
     /// <summary>
     /// One player's side of an online game. Its <see cref="Run"/> changes only through what the host sends: each
-    /// <see cref="Step"/> is applied (its commands, then a tick), a <see cref="Continue"/> ends a battle and a
+    /// <see cref="Step"/> is applied (its commands, then a tick), a <see cref="Continue"/> leaves a fight's result and a
     /// <see cref="Snapshot"/> replaces the run when this client has drifted. Our own commands go to the host with
     /// <see cref="Send"/> and come back in a step if the host accepted them.
     /// Steps wait in a queue: with <see cref="AutoApply"/> they are applied as soon as they arrive (tests), otherwise
@@ -30,8 +30,7 @@ namespace ToyLine.Core.Net
     public sealed class NetClient
     {
         private readonly ITransport _transport;
-        private readonly BalanceConfig _cfg;
-        private readonly PartCatalog _catalog;
+        private readonly Rules _rules;
         private readonly ulong _dataHash;
         private readonly ulong _probe;
         private readonly string _name;
@@ -46,11 +45,10 @@ namespace ToyLine.Core.Net
         private bool _desynced;
         private bool _clockStarted;
 
-        public NetClient(ITransport transport, BalanceConfig cfg, PartCatalog catalog, ulong dataHash, ulong probe, string name)
+        public NetClient(ITransport transport, Rules rules, ulong dataHash, ulong probe, string name)
         {
             _transport = transport;
-            _cfg = cfg;
-            _catalog = catalog;
+            _rules = rules;
             _dataHash = dataHash;
             _probe = probe;
             _name = name;
@@ -70,7 +68,7 @@ namespace ToyLine.Core.Net
         public LobbyState Lobby { get; private set; }
         public RunSession Run { get; private set; }
 
-        /// <summary>The latest votes after a battle (null in Build).</summary>
+        /// <summary>The latest votes on a fight's result (null in Build and in the fight).</summary>
         public VoteState Votes { get; private set; }
 
         /// <summary>Apply steps as soon as they arrive. Off: the owner calls <see cref="ApplyNext"/>.</summary>
@@ -111,12 +109,6 @@ namespace ToyLine.Core.Net
 
         /// <summary>The run was replaced or started over (a new run, a snapshot): what was predicted is void.</summary>
         public event Action RunReplaced;
-
-        /// <summary>×2 battle playback: every connected player voted for it.</summary>
-        public bool Fast
-        {
-            get { return Votes != null && Votes.Voters > 0 && Votes.Fast != null && Votes.Fast.Count >= Votes.Voters; }
-        }
 
         // ---------------------------------------------------------------- our actions
 
@@ -316,7 +308,7 @@ namespace ToyLine.Core.Net
             else if (m is Start)
             {
                 var s = (Start)m;
-                Run = new RunSession(s.Seed, s.Players, _cfg, _catalog);
+                Run = new RunSession(s.Seed, s.Players, _rules);
                 State = ClientState.Running;
                 Votes = null;
                 _desynced = false;
@@ -336,9 +328,10 @@ namespace ToyLine.Core.Net
         private void ApplyStep(Step step)
         {
             if (_desynced || State != ClientState.Running || Run == null) return;
-            if (Run.Phase != Phase.Build || Run.Round != step.Round || Run.BuildTick != step.BuildTick)
+            var phase = Run.Phase;
+            if ((phase != Phase.Build && phase != Phase.Battle) || phase != step.Phase || Run.Round != step.Round || Run.PhaseTick != step.Tick)
             {
-                Desync("step for round " + step.Round + " tick " + step.BuildTick + " at " + Run.Point);
+                Desync("step for round " + step.Round + " " + step.Phase + " tick " + step.Tick + " at " + Run.Point);
                 return;
             }
             if (BeforeStep != null) BeforeStep();
@@ -358,20 +351,31 @@ namespace ToyLine.Core.Net
             if (StepApplied != null) StepApplied(step);
             if (step.HashAfter.HasValue && step.HashAfter.Value != Run.StateHash())
             {
-                Desync("state hash differs after round " + step.Round + " tick " + step.BuildTick);
+                Desync("state hash differs after round " + step.Round + " " + step.Phase + " tick " + step.Tick);
                 return;
             }
-            if (Run.Phase != Phase.Build)
+            if (phase == Phase.Battle && Run.Phase != Phase.Battle)
             {
-                Votes = new VoteState { Round = Run.Round, Continue = new List<int>(), Fast = new List<int>() };
-                Write(new Checksum { Round = Run.Round, Battle = Run.LastBattle.Result.Checksum, State = Run.StateHash() }, true);
+                if (Run.Phase == Phase.Result) Votes = NoVotesYet();
+                Write(new Checksum { Round = Run.Round, Battle = Run.Fight.Result.Checksum, State = Run.StateHash() }, true);
             }
+        }
+
+        /// <summary>
+        /// The result before the host's <see cref="VoteState"/> arrives: nobody has voted yet, and everyone still in the
+        /// run may (the host counts its connected players; a player who leaves is out of both counts).
+        /// </summary>
+        private VoteState NoVotesYet()
+        {
+            int voters = 0;
+            foreach (var p in Run.Players) if (!p.Left) voters++;
+            return new VoteState { Round = Run.Round, Continue = new List<int>(), Voters = voters };
         }
 
         private void ApplyContinue(Continue c)
         {
             if (_desynced || State != ClientState.Running || Run == null) return;
-            if (Run.Phase != Phase.Battle || Run.Round != c.Round)
+            if (Run.Phase != Phase.Result || Run.Round != c.Round)
             {
                 Desync("continue after round " + c.Round + " at " + Run.Point);
                 return;
@@ -385,7 +389,7 @@ namespace ToyLine.Core.Net
             if (State != ClientState.Running) return;
             try
             {
-                Run = RunSession.FromSnapshot(s.State, _cfg, _catalog);
+                Run = RunSession.FromSnapshot(s.State, _rules);
             }
             catch (FormatException ex)
             {
@@ -397,7 +401,7 @@ namespace ToyLine.Core.Net
             _desynced = false;
             Resyncs++;
             if (RunReplaced != null) RunReplaced();
-            Votes = Run.Phase == Phase.Battle ? new VoteState { Round = Run.Round, Continue = new List<int>(), Fast = new List<int>() } : null;
+            Votes = Run.Phase == Phase.Result ? NoVotesYet() : null;
             _log.Add("resynced at " + Run.Point);
         }
 
@@ -407,7 +411,7 @@ namespace ToyLine.Core.Net
             _log.Add("desync_detected " + what);
             if (_desynced) return;
             _desynced = true;
-            Write(new ResyncRequest { Round = Run.Round, BuildTick = Run.BuildTick }, true);
+            Write(new ResyncRequest { Round = Run.Round, Phase = Run.Phase, Tick = Run.PhaseTick }, true);
         }
 
         private void End(ClientState state, string reason)
