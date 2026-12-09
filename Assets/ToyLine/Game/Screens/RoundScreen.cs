@@ -15,7 +15,8 @@ namespace ToyLine.Game
     /// <see cref="FlightSeconds"/> (and back for the next Build), <see cref="ArenaView"/> shows
     /// <see cref="RunSession.Fight"/> in 3D as it ticks, the player steers their hero (<see cref="HeroControl"/>) and
     /// <see cref="FightHud"/> shows their hero, their teammates', the countdown and the result; the result waits for
-    /// Continue. Online the hero stays on autopilot until A6 brings steering over the network. The last fight of a run
+    /// Continue. Online (M1.5-A6) a client's keys go to the host once a tick and its own hero is drawn where the inputs on
+    /// their way will put it (<see cref="GameSession.PredictHero"/>); everyone else as the host's steps say. The last fight of a run
     /// is shown too: the screen holds until Continue, then the router shows the end screen. Online (M1-T6) the other
     /// benches are the teammates', their cursors and pings show, Continue is a vote, and Esc opens a menu without pausing.
     /// </summary>
@@ -25,7 +26,6 @@ namespace ToyLine.Game
         public const float FlightSeconds = 0.8f;
 
         private ArenaSim _dismissed;
-        private RunSession _pilotAskedIn;
         /// <summary>0: the camera shows the whole table, 1: the arena.</summary>
         private float _toArena;
 
@@ -98,7 +98,6 @@ namespace ToyLine.Game
             var run = Run;
             Aim(run);
             Feedback();
-            Autopilot(run);
             if (run.Phase == Phase.Build) BuildFrame();
             else FightFrame(run, dt);
             PrimaryButton = run.Phase == Phase.Build ? Hud.ReadyButton : Hud.ContinueButton;
@@ -120,18 +119,6 @@ namespace ToyLine.Game
             _toArena = Mathf.MoveTowards(_toArena, target, Time.unscaledDeltaTime / FlightSeconds);
             float scale = Mathf.Sqrt(w / ScreenRouter.ReferenceResolution.x * (h / ScreenRouter.ReferenceResolution.y));
             World.Aim(camera, HudView.Height * scale / h, FightHud.Height * scale / h, _toArena);
-        }
-
-        /// <summary>
-        /// Online the player cannot steer their hero over the network until M1.5-A6, so it goes on autopilot there:
-        /// asked for once per run, in Build or a fight (the answer comes with a step). Solo the player steers.
-        /// </summary>
-        private void Autopilot(RunSession run)
-        {
-            int me = Session.LocalPlayer;
-            if (!Session.Online) return;
-            if (_pilotAskedIn == run || run.IsOver || !GameClock.Ticks(run.Phase) || me >= run.PlayerCount) return;
-            if (run.Players[me].Autopilot || Session.Send(Command.SetAutopilot(me, true)).Accepted) _pilotAskedIn = run;
         }
 
         /// <summary>Late answers from the host (shake, "snatched!") and the others' pings.</summary>
@@ -266,7 +253,10 @@ namespace ToyLine.Game
             Bench.Show(run, Session.LocalPlayer, Session.NameOf);
             Hero.Frame(run, Session, Input, Router.Canvas.worldCamera, Router.MenuOpen);
             Arena.ShowMap(run.Fight.Layout);
-            Arena.ShowFight(run, Session.TickFraction, dt);
+            Fighter now, ahead;
+            float k;
+            if (Hero.Steering && Session.PredictHero(out now, out ahead, out k)) Arena.ShowFight(run, Session.TickFraction, dt, now, ahead, k);
+            else Arena.ShowFight(run, Session.TickFraction, dt);
             var aim = Hero.Current;
             Arena.ShowAim(Hero.Steering && Hero.PointerAims, aim.AimX, aim.AimY, Look.PlayerColor(Session.LocalPlayer));
             Hud.ShowFight(run, Session);

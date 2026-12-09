@@ -41,6 +41,7 @@ namespace ToyLine.Core.Net
         private long _lastHeard;
         private long _lastSent;
         private int _seq;
+        private int _inputSeq;
         private int _steps;
         private bool _desynced;
         private bool _clockStarted;
@@ -73,6 +74,12 @@ namespace ToyLine.Core.Net
 
         /// <summary>Apply steps as soon as they arrive. Off: the owner calls <see cref="ApplyNext"/>.</summary>
         public bool AutoApply { get; set; }
+
+        /// <summary>The last of our <see cref="HeroInput"/>s the host has applied, as of the steps applied so far.</summary>
+        public int InputAck { get; private set; }
+
+        /// <summary>Our last <see cref="HeroInput.Seq"/> (inputs sent so far in this session).</summary>
+        public int InputSeq { get { return _inputSeq; } }
 
         /// <summary>Steps received and not applied yet.</summary>
         public int Buffered { get { return _steps; } }
@@ -126,6 +133,18 @@ namespace ToyLine.Core.Net
             if (State != ClientState.Running) return -1;
             int seq = ++_seq;
             Write(new Cmd { Seq = seq, Command = c }, true);
+            return seq;
+        }
+
+        /// <summary>
+        /// Our hero's intent for one tick of a fight (call once per tick of our own clock). Returns its
+        /// <see cref="HeroInput.Seq"/>, or -1 outside a run.
+        /// </summary>
+        public int SendInput(Intent intent)
+        {
+            if (State != ClientState.Running) return -1;
+            int seq = ++_inputSeq;
+            Write(HeroInput.Of(seq, intent), true);
             return seq;
         }
 
@@ -310,6 +329,7 @@ namespace ToyLine.Core.Net
                 var s = (Start)m;
                 Run = new RunSession(s.Seed, s.Players, _rules);
                 State = ClientState.Running;
+                InputAck = 0;
                 Votes = null;
                 _desynced = false;
                 _cursors.Clear();
@@ -347,6 +367,20 @@ namespace ToyLine.Core.Net
                     }
                 }
             }
+            if (step.Inputs != null)
+            {
+                foreach (var input in step.Inputs)
+                {
+                    var c = Command.Steer(input.P, input.ToIntent());
+                    var r = Run.Apply(c);
+                    if (!r.Accepted)
+                    {
+                        Desync("host's " + c + " was " + r.Reason + " here at " + Run.Point);
+                        return;
+                    }
+                }
+            }
+            if (step.Acks != null && Player >= 0 && Player < step.Acks.Count) InputAck = step.Acks[Player];
             Run.Tick();
             if (StepApplied != null) StepApplied(step);
             if (step.HashAfter.HasValue && step.HashAfter.Value != Run.StateHash())

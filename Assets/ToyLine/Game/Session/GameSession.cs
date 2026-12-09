@@ -97,6 +97,64 @@ namespace ToyLine.Game
         /// <summary>A belt part the local player has grabbed and the run does not show as taken yet.</summary>
         public virtual bool Takes(int instanceId) { return false; }
 
+        // ---------------------------------------------------------------- the hero
+
+        private ArenaSim _aimFight;
+        private int _aimSentTick = -1;
+
+        /// <summary>
+        /// What the keys say for the local player's hero this frame, while they steer it. Solo and hosting it goes
+        /// as a Steer command whenever it changes; a change of aim alone at most once a fight tick, so the log keeps
+        /// what the fight sees, not every mouse move. A client sends it to the host once a tick instead
+        /// (<see cref="ClientSession"/>).
+        /// </summary>
+        public virtual void Steer(Intent intent)
+        {
+            var run = Run;
+            var fight = run != null ? run.Fight : null;
+            if (fight == null) return;
+            int me = LocalPlayer;
+            var held = run.IntentOf(me);
+            if (intent.Equals(held)) return;
+            bool aimOnly = intent.MoveX == held.MoveX && intent.MoveY == held.MoveY && intent.Attack == held.Attack
+                && intent.Dash == held.Dash && intent.Wind == held.Wind;
+            if (aimOnly && fight == _aimFight && fight.Tick == _aimSentTick) return;
+            if (!Send(Command.Steer(me, intent)).Accepted) return;
+            _aimFight = fight;
+            _aimSentTick = fight.Tick;
+        }
+
+        /// <summary>The player does not steer their hero this frame (it is down, on autopilot, or the fight is over).</summary>
+        public virtual void NotSteering() { }
+
+        /// <summary>
+        /// Counts the moments the hero's intent is read: a press shorter than that is held until the next one, so a
+        /// click or a tap on Space is never lost. Solo and hosting it is the fight's tick; a client counts the inputs it
+        /// has sent.
+        /// </summary>
+        public virtual int InputTick
+        {
+            get
+            {
+                var fight = Run != null ? Run.Fight : null;
+                return fight != null ? fight.Tick : 0;
+            }
+        }
+
+        /// <summary>
+        /// Where the local player's hero will be once the host has the inputs on their way (a client: the confirmed
+        /// fight is behind by the round trip): <paramref name="now"/> with the inputs sent, <paramref name="ahead"/> one
+        /// input later, and <paramref name="k"/> of the way between them to draw it. False solo and hosting, where the
+        /// hero moves at once.
+        /// </summary>
+        public virtual bool PredictHero(out Fighter now, out Fighter ahead, out float k)
+        {
+            now = null;
+            ahead = null;
+            k = 0f;
+            return false;
+        }
+
         // ---------------------------------------------------------------- online
 
         /// <summary>Everyone in the game by player index (name, ready, still connected). Solo: just the player.</summary>

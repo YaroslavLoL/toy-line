@@ -59,6 +59,18 @@ namespace ToyLine.Core.Tests
                 },
             };
             yield return new Step { Round = 1, Tick = 0, Commands = new List<Command>() };
+            yield return new Step
+            {
+                Round = 7, Phase = Phase.Battle, Tick = 88,
+                Inputs = new List<StepInput>
+                {
+                    StepInput.Of(1, new Intent { MoveX = 1000, AimX = 4000, AimY = 4500, Attack = true }),
+                    StepInput.Of(3, new Intent { MoveX = -707, MoveY = -707, AimX = 0, AimY = 9000, Dash = true, Wind = true }),
+                },
+                Acks = new List<int> { 0, 512, 0, 498 },
+            };
+            yield return HeroInput.Of(513, new Intent { MoveX = 707, MoveY = -707, AimX = 15950, AimY = 50, Attack = true, Dash = true, Wind = true });
+            yield return HeroInput.Of(1, Intent.Idle);
             yield return new Continue { Round = 6 };
             yield return new Vote { Kind = VoteKind.Continue, On = true };
             yield return new VoteState { Round = 2, Continue = new List<int> { 0, 2 }, Voters = 3 };
@@ -120,6 +132,30 @@ namespace ToyLine.Core.Tests
             Assert.AreEqual(Phase.Battle, fight.Phase);
             Assert.AreEqual(CommandType.Intent, fight.Commands[0].Type);
             Assert.AreEqual(aim, fight.Commands[0].Intent.Value);
+
+            var every = new Intent { MoveX = -707, MoveY = 707, AimX = 15950, AimY = 0, Attack = true, Dash = true, Wind = true };
+            var input = (HeroInput)Wire.Read(Wire.Write(HeroInput.Of(int.MaxValue, every)));
+            Assert.AreEqual(int.MaxValue, input.Seq);
+            Assert.AreEqual(every, input.ToIntent());
+            var steered = (Step)Wire.Read(Wire.Write(new Step
+            {
+                Round = 2, Phase = Phase.Battle, Tick = 70,
+                Inputs = new List<StepInput> { StepInput.Of(2, every), StepInput.Of(1, Intent.Idle) },
+                Acks = new List<int> { 0, 0, 77 },
+            }));
+            Assert.AreEqual(2, steered.Inputs[0].P);
+            Assert.AreEqual(every, steered.Inputs[0].ToIntent());
+            Assert.AreEqual(1, steered.Inputs[1].P);
+            Assert.AreEqual(Intent.Idle, steered.Inputs[1].ToIntent());
+            CollectionAssert.AreEqual(new[] { 0, 0, 77 }, steered.Acks);
+        }
+
+        [Test]
+        public void AHeroInputIsSmall()
+        {
+            // 20 a second from every client: the names are short, and what is idle is left out.
+            Assert.AreEqual("{\"t\":\"HeroInput\",\"seq\":12,\"mx\":1000,\"ax\":4000,\"ay\":4500,\"b\":1}",
+                Wire.Write(HeroInput.Of(12, new Intent { MoveX = 1000, AimX = 4000, AimY = 4500, Attack = true })));
         }
 
         [Test]

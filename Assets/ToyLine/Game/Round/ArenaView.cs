@@ -305,9 +305,12 @@ namespace ToyLine.Game
         /// <summary>
         /// Shows <paramref name="run"/>'s fight: models for its fighters the first time, then where they are, with
         /// <paramref name="tickFraction"/> of the way from the last tick's spot to this tick's. <paramref name="dt"/>
-        /// (game time) runs the walks, swings, flashes, numbers and falls.
+        /// (game time) runs the walks, swings, flashes, numbers and falls. A client's own hero can be drawn where it
+        /// will be instead (<see cref="GameSession.PredictHero"/>): <paramref name="guessK"/> of the way from
+        /// <paramref name="guessNow"/> to <paramref name="guessAhead"/>, facing as there; everything else about it
+        /// (health, down, swings) stays the confirmed fight's.
         /// </summary>
-        public void ShowFight(RunSession run, float tickFraction, float dt)
+        public void ShowFight(RunSession run, float tickFraction, float dt, Fighter guessNow = null, Fighter guessAhead = null, float guessK = 0f)
         {
             var fight = run.Fight;
             if (fight == null) return;
@@ -317,7 +320,12 @@ namespace ToyLine.Game
             float k = run.Phase == Phase.Battle ? Mathf.Clamp01(tickFraction) : 1f;
             Events(fight);
             var a = fight.Arena;
-            for (int i = 0; i < _units.Count; i++) Unit(_units[i], fight.Fighters[i], a, ticked, k, dt);
+            for (int i = 0; i < _units.Count; i++)
+            {
+                var f = fight.Fighters[i];
+                bool guessed = guessNow != null && guessAhead != null && f.Id == guessNow.Id && f.Alive;
+                Unit(_units[i], f, a, ticked, k, dt, guessed ? guessNow : null, guessed ? guessAhead : null, guessK);
+            }
             Projectiles(fight, ticked, k);
             UpdateFloaters(dt);
         }
@@ -418,9 +426,18 @@ namespace ToyLine.Game
             return dir.sqrMagnitude > 0f ? Quaternion.LookRotation(-dir.normalized) : Quaternion.identity;
         }
 
-        private void Unit(UnitView v, Fighter f, ArenaConfig a, bool ticked, float k, float dt)
+        private void Unit(UnitView v, Fighter f, ArenaConfig a, bool ticked, float k, float dt, Fighter guessNow, Fighter guessAhead, float guessK)
         {
-            if (ticked)
+            var facing = f;
+            if (guessAhead != null)
+            {
+                v.From = new Vector2(guessNow.X, guessNow.Y);
+                v.To = new Vector2(guessAhead.X, guessAhead.Y);
+                v.Moving = (v.To - v.From).sqrMagnitude > 1f;
+                k = Mathf.Clamp01(guessK);
+                facing = guessAhead;
+            }
+            else if (ticked)
             {
                 v.From = v.To;
                 v.To = new Vector2(f.X, f.Y);
@@ -436,7 +453,7 @@ namespace ToyLine.Game
                 return;
             }
             v.Root.localPosition = at;
-            v.Root.localRotation = Quaternion.RotateTowards(v.Root.localRotation, Facing(f), TurnDegreesPerSecond * dt);
+            v.Root.localRotation = Quaternion.RotateTowards(v.Root.localRotation, Facing(facing), TurnDegreesPerSecond * dt);
 
             v.Lie = Mathf.MoveTowards(v.Lie, f.Down ? 1f : 0f, dt * 5f);
             if (v.Moving && f.Standing) v.Walk += dt * 14f;

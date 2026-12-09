@@ -6,9 +6,12 @@ using ToyLine.Core.Net;
 namespace ToyLine.Core.Tests
 {
     /// <summary>
-    /// M1-T4 soak: four players on a bad link (150±50 ms, 5% of unreliable messages lost) play run after run with bots,
-    /// cursors at 20 Hz and Continue votes, until 100 rounds have been played. No desync, every run identical everywhere,
-    /// and each client's traffic stays under 10 KB/s each way.
+    /// M1-T4 soak, with steered heroes since M1.5-A6: four players on a bad link (150±50 ms, 5% of unreliable messages
+    /// lost) play run after run with bots, cursors at 20 Hz in Build, every hero steered (<see cref="ScriptedPilot"/>:
+    /// the clients send an input every tick of their own clock, the aim moving every time as a hand on a mouse does)
+    /// and Continue votes, until 100 rounds have been played.
+    /// No desync, every run identical everywhere, every client's inputs steer its hero, and each client's traffic stays
+    /// under 10 KB/s each way.
     /// </summary>
     public class NetSoakTest
     {
@@ -20,7 +23,8 @@ namespace ToyLine.Core.Tests
         {
             var link = new LinkConditions(150, 50, 5);
             var rig = NetRig.Lobby(4, link, 2026);
-            rig.AddBots("greedy", 99);
+            rig.AddBots("greedy", 99, steer: true);
+            rig.AimWobble = true;
             long startedAt = rig.Now;
             int rounds = 0;
             int runs = 0;
@@ -32,6 +36,7 @@ namespace ToyLine.Core.Tests
             {
                 if (rig.Now < cursorAt) return;
                 cursorAt = rig.Now + 50;
+                if (rig.Host.State != HostState.Running || rig.Host.Run.Phase != Phase.Build) return; // as the game: cursors in Build
                 int x = cursorRng.Range(0, 1920), y = cursorRng.Range(0, 1080);
                 if (rig.Host.State == HostState.Running) rig.Host.SendCursor(x, y, "spring-tool", 1);
                 foreach (var c in rig.Clients) c.SendCursor(x, y, "spring-tool", 1);
@@ -48,6 +53,9 @@ namespace ToyLine.Core.Tests
 
                 ulong hash = rig.Host.Run.StateHash();
                 Assert.AreEqual(rig.ReplayHash(), hash, "run " + runs);
+                foreach (var c in rig.Clients)
+                    Assert.That(rig.Host.Run.Log.Count(l => l.Command.Type == CommandType.Intent && l.Command.Player == c.Player), Is.GreaterThan(0),
+                        "run " + runs + ": player " + c.Player + "'s inputs steered its hero");
                 foreach (var c in rig.Clients)
                 {
                     Assert.AreEqual(ClientState.Running, c.State, c.Reason);
@@ -75,7 +83,8 @@ namespace ToyLine.Core.Tests
                 Assert.That(down, Is.LessThan(KilobytesPerSecond), "player " + c.Player + " download");
                 Assert.That(up, Is.LessThan(KilobytesPerSecond), "player " + c.Player + " upload");
             }
-            TestContext.WriteLine("{0} runs, {1} rounds, {2:0} s of play; {3}", runs, rounds, seconds, string.Join("; ", lines));
+            TestContext.WriteLine("{0} runs, {1} rounds, {2:0} s of play; {3}; inputs dropped {4}, ticks without a new input {5}",
+                runs, rounds, seconds, string.Join("; ", lines), rig.Host.InputsDropped, rig.Host.InputsStarved);
         }
     }
 }

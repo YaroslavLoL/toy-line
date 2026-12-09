@@ -8,7 +8,9 @@ namespace ToyLine.Core.Tests
     /// <summary>
     /// A host and its clients on a <see cref="LoopbackNetwork"/>, on a virtual clock: the network tests drive whole
     /// online games with it. Host ticks every 50 ms in Build and in the fight, like the game; bots (optional) play every
-    /// seat (their heroes on autopilot) and vote Continue about two seconds after each fight ends.
+    /// seat and vote Continue about two seconds after each fight ends. Their heroes are on autopilot, or steered with
+    /// <see cref="ScriptedPilot"/>: the host's by Steer commands before its ticks, each client's by a
+    /// <see cref="HeroInput"/> every 50 ms of the rig's clock while its own run is in a fight, as the game sends them.
     /// </summary>
     public sealed class NetRig
     {
@@ -31,8 +33,18 @@ namespace ToyLine.Core.Tests
 
         private readonly Dictionary<object, BotDriver> _bots = new Dictionary<object, BotDriver>();
         private readonly Dictionary<object, Voter> _voters = new Dictionary<object, Voter>();
+        private readonly List<Pilot> _pilots = new List<Pilot>();
         private readonly Rng _rng;
         private long _lastTick;
+
+        /// <summary>A client steering its hero: an input every <see cref="TickMs"/> of the rig's clock, from its own run.</summary>
+        private sealed class Pilot
+        {
+            public NetClient Client;
+            public long Next;
+            public Intent Last;
+            public ArenaSim Fight;
+        }
 
         private sealed class Voter
         {
@@ -87,6 +99,12 @@ namespace ToyLine.Core.Tests
         }
 
         public long Now { get; private set; }
+
+        /// <summary>
+        /// Steering clients move their aim by 50 mils every input, as a hand on a mouse does, so every input differs and
+        /// every step carries it (the worst case for traffic).
+        /// </summary>
+        public bool AimWobble { get; set; }
         public int StepMs { get; set; }
 
         /// <summary>Bots vote Continue this long (±500 ms) after their fight ends; 0 = they never vote.</summary>
@@ -141,21 +159,29 @@ namespace ToyLine.Core.Tests
             WaitFor(() => Clients.Where(c => c.State != ClientState.Left).All(c => c.State == ClientState.Running));
         }
 
-        /// <summary>Puts a bot of <paramref name="kind"/> on every seat, the host's included.</summary>
-        public void AddBots(string kind, ulong policySeed)
+        /// <summary>
+        /// Puts a bot of <paramref name="kind"/> on every seat, the host's included; with <paramref name="steer"/> their
+        /// heroes are steered (<see cref="ScriptedPilot"/>) instead of on autopilot.
+        /// </summary>
+        public void AddBots(string kind, ulong policySeed, bool steer = false)
         {
             var team = BotRunner.Team(kind, Host.Lobby.Count, policySeed);
-            var hostBot = new BotDriver(team[0], NetHost.HostPlayer, policySeed);
+            var hostBot = new BotDriver(team[0], NetHost.HostPlayer, policySeed, !steer);
             _bots[Host] = hostBot;
             Host.BeforeTick += () =>
             {
                 var c = hostBot.Next(Host.Run);
                 if (c != null) Host.Send(c);
+                var run = Host.Run;
+                if (!steer || run.Phase != Phase.Battle) return;
+                var intent = ScriptedPilot.Next(run.Fight, NetHost.HostPlayer, run.IntentOf(NetHost.HostPlayer));
+                if (!intent.Equals(run.IntentOf(NetHost.HostPlayer))) Host.Send(Command.Steer(NetHost.HostPlayer, intent));
             };
             foreach (var client in Clients)
             {
                 var me = client;
-                var bot = new BotDriver(team[me.Player], me.Player, policySeed);
+                if (steer) _pilots.Add(new Pilot { Client = me });
+                var bot = new BotDriver(team[me.Player], me.Player, policySeed, !steer);
                 _bots[me] = bot;
                 me.BeforeStep += () =>
                 {
@@ -192,8 +218,34 @@ namespace ToyLine.Core.Tests
             }
             else _lastTick = Now;
             foreach (var c in Clients) c.Update(Now);
+            foreach (var p in _pilots) Steer(p);
             if (VoteAfterMs > 0) Votes();
             if (Stepped != null) Stepped();
+        }
+
+        /// <summary>A client's input for the next 50 ms, from the fight as its own run has it.</summary>
+        private void Steer(Pilot p)
+        {
+            var run = p.Client.State == ClientState.Running ? p.Client.Run : null;
+            if (run == null || run.Phase != Phase.Battle)
+            {
+                p.Fight = null;
+                return;
+            }
+            if (p.Fight != run.Fight)
+            {
+                p.Fight = run.Fight;
+                p.Last = Intent.Idle;
+                p.Next = Now;
+            }
+            while (Now >= p.Next)
+            {
+                p.Next += TickMs;
+                p.Last = ScriptedPilot.Next(run.Fight, p.Client.Player, p.Last);
+                var input = p.Last;
+                if (AimWobble && (p.Client.InputSeq & 1) == 0) input.AimX = Math.Max(0, input.AimX - 50);
+                p.Client.SendInput(input);
+            }
         }
 
         private static bool Ticking(Phase phase)

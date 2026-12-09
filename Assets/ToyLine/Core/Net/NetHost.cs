@@ -17,10 +17,15 @@ namespace ToyLine.Core.Net
     /// <see cref="Tick"/> (20 times a second in Build and in the fight) and sends each tick's commands to everyone as a
     /// <see cref="Step"/>. It decides when the players leave a fight's result, compares clients' checksums and sends a
     /// <see cref="Snapshot"/> to a client that has drifted. The host's own player is player 0 and acts through <see cref="Send"/>.
+    /// In a fight it queues each client's <see cref="HeroInput"/>s and applies one per player each tick, after the
+    /// tick's commands: an empty queue repeats the last input without its dash, and a queue longer than
+    /// <see cref="MaxQueuedInputs"/> is cut back to <see cref="KeepQueuedInputs"/> (the oldest go, their dash is kept).
     /// </summary>
     public sealed class NetHost
     {
         public const int HostPlayer = 0;
+        public const int MaxQueuedInputs = 4;
+        public const int KeepQueuedInputs = 2;
 
         private sealed class Peer
         {
@@ -30,6 +35,27 @@ namespace ToyLine.Core.Net
             public long LastHeard;
             public long LastSent;
             public bool Welcomed { get { return Player >= 0; } }
+        }
+
+        /// <summary>One client's hero inputs in the current fight.</summary>
+        private sealed class InputQueue
+        {
+            public readonly Queue<HeroInput> Waiting = new Queue<HeroInput>();
+            /// <summary>The newest input queued (or applied); older or repeated ones are ignored.</summary>
+            public int LastSeq;
+            /// <summary>The last input applied: what the steps acknowledge.</summary>
+            public int Acked;
+            /// <summary>The intent applied last, repeated (without its dash) while nothing new has come.</summary>
+            public Intent Last;
+            /// <summary>An input has come in this fight (only then a dry queue counts as starved).</summary>
+            public bool Started;
+
+            public void Reset()
+            {
+                Waiting.Clear();
+                Last = Intent.Idle;
+                Started = false;
+            }
         }
 
         private readonly ITransport _transport;
@@ -45,6 +71,7 @@ namespace ToyLine.Core.Net
         private readonly List<string> _log = new List<string>();
         private readonly List<int> _snapshotsDue = new List<int>();
         private List<Command> _stepCommands = new List<Command>();
+        private InputQueue[] _inputs = new InputQueue[0];
         private long _now;
         private long _continueAt;
 
@@ -65,6 +92,18 @@ namespace ToyLine.Core.Net
 
         /// <summary>Divergences seen: a client's checksum differed, or a client asked for a resync.</summary>
         public int Desyncs { get; private set; }
+
+        /// <summary>Inputs dropped because a client's queue grew too long (a burst after a hitch).</summary>
+        public int InputsDropped { get; private set; }
+
+        /// <summary>Ticks a client's hero had no new input and repeated its last one (its inputs came late).</summary>
+        public int InputsStarved { get; private set; }
+
+        /// <summary>The last input applied for <paramref name="player"/> in this run (0: none).</summary>
+        public int InputAck(int player) { return player >= 0 && player < _inputs.Length ? _inputs[player].Acked : 0; }
+
+        /// <summary>Inputs of <paramref name="player"/> waiting for a tick.</summary>
+        public int InputsQueued(int player) { return player >= 0 && player < _inputs.Length ? _inputs[player].Waiting.Count : 0; }
 
         /// <summary>Notable events, one line each (desync_detected, player left…), for the log and the tests.</summary>
         public IReadOnlyList<string> Log { get { return _log; } }
@@ -112,6 +151,8 @@ namespace ToyLine.Core.Net
             _continueVotes.Clear();
             _checks.Clear();
             _snapshotsDue.Clear();
+            _inputs = new InputQueue[_lobby.Count];
+            for (int i = 0; i < _inputs.Length; i++) _inputs[i] = new InputQueue();
             foreach (var p in _lobby) p.Ready = false;
             Broadcast(new Start { Seed = seed, Players = _lobby.Count }, true);
         }
@@ -203,6 +244,7 @@ namespace ToyLine.Core.Net
             var phase = Run.Phase;
             var step = new Step { Round = Run.Round, Phase = phase, Tick = Run.PhaseTick, Commands = _stepCommands.Count > 0 ? _stepCommands : null };
             _stepCommands = new List<Command>();
+            if (phase == Phase.Battle) ApplyInputs(step);
             Run.Tick();
             bool ended = Run.Phase != phase;
             if (ended || Run.PhaseTick % NetTiming.HashEveryTicks == 0) step.HashAfter = Run.StateHash();
@@ -218,8 +260,41 @@ namespace ToyLine.Core.Net
             _snapshotsDue.Clear();
         }
 
+        /// <summary>
+        /// Each client's next input (or its last one again, without the dash) as a Steer, after the tick's commands.
+        /// The queues are emptied when a fight ends (and a run starts); inputs come only during a fight, so a fight's
+        /// first tick finds only its own.
+        /// </summary>
+        private void ApplyInputs(Step step)
+        {
+            for (int p = 0; p < _inputs.Length; p++)
+            {
+                if (p == HostPlayer || Run.Players[p].Left) continue;
+                var q = _inputs[p];
+                Intent intent;
+                if (q.Waiting.Count > 0)
+                {
+                    var input = q.Waiting.Dequeue();
+                    q.Acked = input.Seq;
+                    intent = input.ToIntent();
+                }
+                else
+                {
+                    if (q.Started) InputsStarved++;
+                    intent = q.Last;
+                    intent.Dash = false;
+                }
+                q.Last = intent;
+                if (intent.Equals(Run.IntentOf(p)) || !Run.Apply(Command.Steer(p, intent)).Accepted) continue;
+                if (step.Inputs == null) step.Inputs = new List<StepInput>();
+                step.Inputs.Add(StepInput.Of(p, intent));
+            }
+            step.Acks = _inputs.Select(q => q.Acked).ToList();
+        }
+
         private void FightEnded()
         {
+            foreach (var q in _inputs) q.Reset();
             _checks[Run.Round] = new KeyValuePair<ulong, ulong>(Run.Fight.Result.Checksum, Run.StateHash());
             _continueVotes.Clear();
             _continueAt = _now + NetTiming.ContinueGraceMs;
@@ -273,6 +348,7 @@ namespace ToyLine.Core.Net
                 _lobby[peer.Player].Ready = ((LobbyReady)m).Ready;
                 SendLobby();
             }
+            else if (m is HeroInput) OnInput(peer, (HeroInput)m);
             else if (m is Cmd) OnCommand(peer, (Cmd)m);
             else if (m is Vote) SetVote(peer.Player, ((Vote)m).Kind, ((Vote)m).On);
             else if (m is Checksum) OnChecksum(peer, (Checksum)m);
@@ -337,6 +413,27 @@ namespace ToyLine.Core.Net
             else if (cmd.Command.Type == CommandType.Leave) result = CommandResult.Reject("host only");
             else result = Apply(cmd.Command);
             SendTo(peer, new CmdResult { Seq = cmd.Seq, Accepted = result.Accepted, Reason = result.Reason }, true);
+        }
+
+        /// <summary>Queued for the ticks to come; ignored outside a fight, from a player who left, or if already seen.</summary>
+        private void OnInput(Peer peer, HeroInput input)
+        {
+            if (State != HostState.Running || Run.Phase != Phase.Battle || peer.Player >= _inputs.Length || Run.Players[peer.Player].Left) return;
+            var q = _inputs[peer.Player];
+            if (input.Seq <= q.LastSeq) return;
+            q.LastSeq = input.Seq;
+            q.Started = true;
+            q.Waiting.Enqueue(input);
+            if (q.Waiting.Count <= MaxQueuedInputs) return;
+            // A burst after a hitch: catch up instead of lagging behind for the rest of the fight. A dash pressed in
+            // the inputs dropped still happens.
+            int dash = 0;
+            while (q.Waiting.Count > KeepQueuedInputs)
+            {
+                dash |= q.Waiting.Dequeue().B & InputButtons.Dash;
+                InputsDropped++;
+            }
+            q.Waiting.Peek().B |= dash;
         }
 
         private CommandResult Apply(Command c)
@@ -413,6 +510,7 @@ namespace ToyLine.Core.Net
             if (State != HostState.Running) return;
             _lobby[player].Connected = false;
             _lobby[player].Ready = false;
+            if (player < _inputs.Length) _inputs[player].Reset();
             _log.Add("player " + player + " left round " + Run.Round + " (" + reason + ")");
             if (!Run.IsOver)
             {

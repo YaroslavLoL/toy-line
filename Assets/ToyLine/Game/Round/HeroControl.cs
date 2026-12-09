@@ -9,12 +9,11 @@ namespace ToyLine.Game
     /// The local player's hands on their hero in a fight (M1.5-A5, plan "Керування в бою"): WASD or the arrows walk,
     /// the mouse aims at a point on the table (at <see cref="ArenaView.AimHeight"/>, the toys' middle, so pointing at
     /// a toy aims at it), the left button uses the tool while held, Space dashes, E winds up a downed teammate while
-    /// held. What the keys say becomes an <see cref="Intent"/>, sent as a Steer command whenever it changes; the run
-    /// holds it until the next one. A press shorter than a tick (a click, a tap on Space) is held until a tick has
-    /// seen it, and a dash is sent for one tick only, so one tap is one dash. A change of aim alone goes at most once
-    /// a tick: the log keeps what the fight sees, not every mouse move. Nothing is sent while the hero is on autopilot
-    /// or the player has left; the online menu (no pause) lets go of every key. Online, steering waits for A6: the
-    /// screen puts the hero on autopilot there.
+    /// held. What the keys say becomes an <see cref="Intent"/> for <see cref="GameSession.Steer"/>: solo and hosting a
+    /// Steer command when it changes, joined an input to the host once a tick (M1.5-A6). A press shorter than that (a
+    /// click, a tap on Space) is held until the session has read it (<see cref="GameSession.InputTick"/>), and a dash
+    /// goes for one read only, so one tap is one dash. Nothing is steered while the hero is down or on autopilot or the
+    /// player has left; the online menu (no pause) lets go of every key.
     /// </summary>
     public sealed class HeroControl
     {
@@ -25,7 +24,6 @@ namespace ToyLine.Game
         private ArenaSim _fight;
         private int _attackUntil = -1;
         private int _dashUntil = -1;
-        private int _aimSentTick = -1;
 
         public HeroControl(RoundWorld world)
         {
@@ -46,16 +44,18 @@ namespace ToyLine.Game
             if (fight != _fight)
             {
                 _fight = fight;
-                _attackUntil = _dashUntil = _aimSentTick = -1;
+                _attackUntil = _dashUntil = -1;
             }
             int me = session.LocalPlayer;
-            if (fight == null || run.Phase != Phase.Battle || fight.IsOver || me >= run.PlayerCount) return;
-            var player = run.Players[me];
-            var hero = fight.HeroOf(me);
-            if (player.Left || player.Autopilot || hero == null || hero.Ai || !hero.Standing) return;
+            var hero = fight != null && me < run.PlayerCount ? fight.HeroOf(me) : null;
+            if (hero == null || run.Phase != Phase.Battle || fight.IsOver || run.Players[me].Left || run.Players[me].Autopilot || hero.Ai || !hero.Standing)
+            {
+                session.NotSteering();
+                return;
+            }
             Steering = true;
 
-            int tick = fight.Tick;
+            int tick = session.InputTick;
             bool overUi = PointerOverUi();
             if (!menuOpen && input.Attack.WasPressedThisFrame() && !overUi) _attackUntil = tick;
             if (!menuOpen && input.Dash.WasPressedThisFrame()) _dashUntil = tick;
@@ -72,12 +72,7 @@ namespace ToyLine.Game
                 intent.Wind = input.Wind.IsPressed();
             }
             Current = intent;
-
-            var held = run.IntentOf(me);
-            if (intent.Equals(held)) return;
-            bool aimOnly = intent.MoveX == held.MoveX && intent.MoveY == held.MoveY && intent.Attack == held.Attack && intent.Dash == held.Dash && intent.Wind == held.Wind;
-            if (aimOnly && tick == _aimSentTick) return;
-            if (session.Send(Command.Steer(me, intent)).Accepted) _aimSentTick = tick;
+            session.Steer(intent);
         }
 
         /// <summary>Where the pointer meets the table at the toys' height, in arena mils (rounded, inside the arena).</summary>

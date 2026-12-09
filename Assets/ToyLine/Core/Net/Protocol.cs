@@ -5,13 +5,15 @@ namespace ToyLine.Core.Net
     /// <summary>
     /// The online protocol (brief §6, "Мережева модель"). The host owns the run: clients send <see cref="Cmd"/>, the
     /// host applies what it accepts before a tick and sends every client a <see cref="Step"/> with those commands, and
-    /// each client applies the steps in order to its own <see cref="RunSession"/>. The belt and the battles are
-    /// deterministic, so nothing else about the run travels. Messages are JSON (<see cref="Wire"/>).
+    /// each client applies the steps in order to its own <see cref="RunSession"/>. In a fight each client also sends
+    /// its hero's <see cref="HeroInput"/> every tick; the host applies one a tick per player and says in each step which
+    /// it has applied, so the client can show its own hero ahead (<see cref="HeroPrediction"/>). The belt and the
+    /// battles are deterministic, so nothing else about the run travels. Messages are JSON (<see cref="Wire"/>).
     /// </summary>
     public static class Protocol
     {
         /// <summary>Bump on any change to the messages or to how a run is replicated: other versions are refused.</summary>
-        public const int Version = 2;
+        public const int Version = 3;
     }
 
     /// <summary>A message on the wire. Subclasses are plain fields only and are listed in <see cref="Wire"/>.</summary>
@@ -126,8 +128,9 @@ namespace ToyLine.Core.Net
 
     /// <summary>
     /// Host → all, once per tick of Build and of the fight: the commands the host applied before tick <see cref="Tick"/>
-    /// of <see cref="Phase"/> in round <see cref="Round"/>, in order. The client applies them, then ticks. Every so often
-    /// it carries the host's <see cref="RunSession.StateHash"/> after the tick, so a client notices a divergence early.
+    /// of <see cref="Phase"/> in round <see cref="Round"/>, in order, then the heroes' new intents. The client applies
+    /// them, then ticks. Every so often it carries the host's <see cref="RunSession.StateHash"/> after the tick, so a
+    /// client notices a divergence early.
     /// </summary>
     public sealed class Step : NetMessage
     {
@@ -135,7 +138,75 @@ namespace ToyLine.Core.Net
         public Phase Phase;
         public int Tick;
         public List<Command> Commands;
+        /// <summary>
+        /// Fight steps: the intents that changed this tick from the players' <see cref="HeroInput"/>s, each a Steer the
+        /// host applied after <see cref="Commands"/>. Null when none changed.
+        /// </summary>
+        public List<StepInput> Inputs;
+        /// <summary>Fight steps: by player index, the last <see cref="HeroInput.Seq"/> the host has applied (0: none yet; always 0 for the host).</summary>
+        public List<int> Acks;
         public ulong? HashAfter;
+    }
+
+    /// <summary>Bits of <see cref="HeroInput.B"/> and <see cref="StepInput.B"/>.</summary>
+    public static class InputButtons
+    {
+        public const int Attack = 1;
+        public const int Dash = 2;
+        public const int Wind = 4;
+
+        public static int Of(Intent i)
+        {
+            return (i.Attack ? Attack : 0) | (i.Dash ? Dash : 0) | (i.Wind ? Wind : 0);
+        }
+
+        public static Intent Intent(int mx, int my, int ax, int ay, int b)
+        {
+            return new Intent { MoveX = mx, MoveY = my, AimX = ax, AimY = ay, Attack = (b & Attack) != 0, Dash = (b & Dash) != 0, Wind = (b & Wind) != 0 };
+        }
+    }
+
+    /// <summary>
+    /// Client → host in a fight, once per tick of the client's own clock (20 a second, reliable): what its player's keys
+    /// and mouse say for one tick. <see cref="Seq"/> counts the client's inputs (it only grows); the host applies
+    /// them one a tick, in order, and names the last in each step's <see cref="Step.Acks"/>. Short names: 20 a second.
+    /// </summary>
+    public sealed class HeroInput : NetMessage
+    {
+        public int Seq;
+        /// <summary>Walk direction, −1000..1000 each.</summary>
+        public int Mx;
+        public int My;
+        /// <summary>Aim point, arena mils.</summary>
+        public int Ax;
+        public int Ay;
+        /// <summary><see cref="InputButtons"/>.</summary>
+        public int B;
+
+        public static HeroInput Of(int seq, Intent i)
+        {
+            return new HeroInput { Seq = seq, Mx = i.MoveX, My = i.MoveY, Ax = i.AimX, Ay = i.AimY, B = InputButtons.Of(i) };
+        }
+
+        public Intent ToIntent() { return InputButtons.Intent(Mx, My, Ax, Ay, B); }
+    }
+
+    /// <summary>A player's new intent in a <see cref="Step"/> (<see cref="P"/>: the player).</summary>
+    public sealed class StepInput
+    {
+        public int P;
+        public int Mx;
+        public int My;
+        public int Ax;
+        public int Ay;
+        public int B;
+
+        public static StepInput Of(int player, Intent i)
+        {
+            return new StepInput { P = player, Mx = i.MoveX, My = i.MoveY, Ax = i.AimX, Ay = i.AimY, B = InputButtons.Of(i) };
+        }
+
+        public Intent ToIntent() { return InputButtons.Intent(Mx, My, Ax, Ay, B); }
     }
 
     /// <summary>Host → all: leave the result of <see cref="Round"/>'s fight for the next round.</summary>

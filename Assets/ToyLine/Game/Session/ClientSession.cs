@@ -13,6 +13,7 @@ namespace ToyLine.Game
     {
         private readonly StepPacer _pacer;
         private readonly HandPrediction _prediction = new HandPrediction();
+        private readonly HeroPrediction _heroes = new HeroPrediction();
 
         public ClientSession(GameData data, ITransport transport, string name, string address) : base(data)
         {
@@ -25,6 +26,8 @@ namespace ToyLine.Game
             {
                 _prediction.Clear();
                 _pacer.Reset();
+                _heroes.Clear();
+                _guessFight = null;
             };
             Net.Pinged += p => { if (p.Player != LocalPlayer) Pinged(p); };
             // The host's answers come later than the click: the screen shows them when they arrive.
@@ -118,12 +121,111 @@ namespace ToyLine.Game
             for (int i = 0; i < steps && Net.ApplyNext(); i++)
             {
             }
+            Inputs(dt);
         }
 
         private void OnStep(Step step)
         {
+            _heroes.Acked(Net.InputAck);
             if (step.Commands == null) return;
             foreach (var c in step.Commands) _prediction.Applied(c, LocalPlayer);
+        }
+
+        // ---------------------------------------------------------------- the hero
+
+        private ArenaSim _inputFight;
+        private Intent _steer;
+        private bool _steering;
+        private bool _idleSent = true;
+        private float _inputClock;
+        private int _inputsSent;
+
+        /// <summary>
+        /// The keys go to the host as a <see cref="HeroInput"/> once a tick of our own clock (game time, like the
+        /// host's), whatever changed: the host applies one a tick. When the player stops steering (the hero is down,
+        /// the fight is over) one idle input lets go of the keys, as the host repeats the last input it has.
+        /// </summary>
+        public override void Steer(Intent intent)
+        {
+            _steer = intent;
+            _steering = true;
+        }
+
+        public override void NotSteering() { _steering = false; }
+
+        public override int InputTick { get { return _inputsSent; } }
+
+        /// <summary>Hero inputs sent this fight and not applied by the host yet.</summary>
+        public int InputsPending { get { return _heroes.Pending; } }
+
+        private void Inputs(float dt)
+        {
+            var run = Run;
+            var fight = run.Phase == Phase.Battle ? run.Fight : null;
+            if (fight != _inputFight)
+            {
+                _inputFight = fight;
+                _heroes.Clear();
+                _guessFight = null;
+                _inputClock = 0f;
+                _steering = false;
+                _idleSent = true;
+            }
+            if (fight == null || fight.IsOver) return;
+            // A long frame sends two at most: a burst would only overflow the host's queue.
+            _inputClock = System.Math.Min(_inputClock + dt * run.Config.TicksPerSecond, 2f);
+            while (_inputClock >= 1f)
+            {
+                _inputClock -= 1f;
+                if (_steering) SendInput(_steer);
+                else if (!_idleSent) SendInput(Intent.Idle);
+            }
+        }
+
+        private void SendInput(Intent intent)
+        {
+            int seq = Net.SendInput(intent);
+            if (seq < 0) return;
+            _inputsSent++;
+            _idleSent = intent.Equals(Intent.Idle);
+            _heroes.Sent(seq, intent);
+        }
+
+        private ArenaSim _guessFight;
+        private int _guessTick = -1;
+        private int _guessSent = -1;
+        private int _guessPending = -1;
+        private Intent _guessNext;
+        private Fighter _guessNow;
+        private Fighter _guessAhead;
+
+        /// <summary>
+        /// The own hero with the inputs on their way played on a copy of the confirmed fight
+        /// (<see cref="HeroPrediction"/>), and one input of the keys held now; worked out again only when a step, an
+        /// input or the keys change.
+        /// </summary>
+        public override bool PredictHero(out Fighter now, out Fighter ahead, out float k)
+        {
+            now = ahead = null;
+            k = 0f;
+            var run = Run;
+            if (!_steering || run == null || Net.State != ClientState.Running) return false;
+            var fight = run.Fight;
+            if (fight == null || run.Phase != Phase.Battle || fight.IsOver) return false;
+            if (_guessFight != fight || _guessTick != fight.Tick || _guessSent != _inputsSent || _guessPending != _heroes.Pending || !_guessNext.Equals(_steer))
+            {
+                _guessFight = fight;
+                _guessTick = fight.Tick;
+                _guessSent = _inputsSent;
+                _guessPending = _heroes.Pending;
+                _guessNext = _steer;
+                if (!_heroes.Predict(run, LocalPlayer, _steer, out _guessNow, out _guessAhead)) _guessNow = _guessAhead = null;
+            }
+            if (_guessNow == null) return false;
+            now = _guessNow;
+            ahead = _guessAhead;
+            k = System.Math.Max(0f, System.Math.Min(1f, _inputClock));
+            return true;
         }
 
         public override CommandResult Send(Command command)

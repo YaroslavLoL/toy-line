@@ -299,7 +299,8 @@ namespace ToyLine.Core
     /// <summary>
     /// One bot playing one seat with <see cref="BotRunner"/>'s timing, for runs driven from outside (an online host or
     /// client). Call <see cref="Next"/> right before each tick; it returns the command to send now, or null. Its hero is
-    /// on autopilot (it asks for that first).
+    /// on autopilot (it asks for that first), unless <paramref name="autopilot"/> is false: then whoever drives the bot
+    /// steers the hero (with <see cref="ScriptedPilot"/>, say).
     /// </summary>
     public sealed class BotDriver
     {
@@ -308,11 +309,12 @@ namespace ToyLine.Core
         private int _due;
         private bool _pilotAsked;
 
-        public BotDriver(IBuildPolicy bot, int player, ulong policySeed)
+        public BotDriver(IBuildPolicy bot, int player, ulong policySeed, bool autopilot = true)
         {
             _bot = bot;
             Player = player;
             _rng = new Rng(Rng.Derive(policySeed, player));
+            _pilotAsked = !autopilot;
         }
 
         public int Player { get; private set; }

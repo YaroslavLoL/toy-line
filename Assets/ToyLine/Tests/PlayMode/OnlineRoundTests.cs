@@ -7,6 +7,8 @@ using NUnit.Framework;
 using ToyLine.Core;
 using ToyLine.Core.Net;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -41,6 +43,28 @@ namespace ToyLine.Game.Tests
         {
             if (_router != null) _router.ToMenu();
             Time.timeScale = 1f;
+            if (_keyboard != null)
+            {
+                InputSystem.RemoveDevice(_keyboard);
+                _keyboard = null;
+                InputSystem.settings.backgroundBehavior = _background;
+                InputSystem.settings.editorInputBehaviorInPlayMode = _editorFocus;
+            }
+        }
+
+        private Keyboard _keyboard;
+        private InputSettings.BackgroundBehavior _background;
+        private InputSettings.EditorInputBehaviorInPlayMode _editorFocus;
+
+        /// <summary>A keyboard the test presses (as in <see cref="ArenaFightTests"/>), heard without focus.</summary>
+        private void AddKeyboard()
+        {
+            var settings = InputSystem.settings;
+            _background = settings.backgroundBehavior;
+            _editorFocus = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            _keyboard = InputSystem.AddDevice<Keyboard>();
         }
 
         private GameData Data { get { return _router.Data; } }
@@ -78,9 +102,14 @@ namespace ToyLine.Game.Tests
             }
         }
 
+        /// <summary>
+        /// A headless client's bot: it builds, votes Continue after each fight, and steers its hero over the network
+        /// (M1.5-A6): a <see cref="HeroInput"/> from <see cref="PilotOnClient"/> once a tick of game time.
+        /// </summary>
         private void BotOnClient(NetClient c, string kind, ulong seed)
         {
-            var bot = new BotDriver(BotRunner.Team(kind, 4, seed)[0], c.Player, seed);
+            var bot = new BotDriver(BotRunner.Team(kind, 4, seed)[0], c.Player, seed, false);
+            PilotOnClient(c);
             c.BeforeStep += () =>
             {
                 var cmd = bot.Next(c.Run);
@@ -92,6 +121,40 @@ namespace ToyLine.Game.Tests
                 if (c.State != ClientState.Running || c.Run.Phase != Phase.Result || voted == c.Run.Round) return;
                 voted = c.Run.Round;
                 c.Vote(VoteKind.Continue, true);
+            };
+        }
+
+        /// <summary>
+        /// Steers a headless client's hero like a player at the keys: <see cref="ScriptedPilot"/> on the client's
+        /// (confirmed) fight, sent as an input once a tick of game time, two a frame at most (as
+        /// <see cref="ClientSession"/> does).
+        /// </summary>
+        private void PilotOnClient(NetClient c)
+        {
+            ArenaSim fight = null;
+            var last = Intent.Idle;
+            float clock = 0f;
+            _pump.Each += (dt, now) =>
+            {
+                var run = c.State == ClientState.Running ? c.Run : null;
+                if (run == null || run.Phase != Phase.Battle || run.Fight == null || run.Fight.IsOver)
+                {
+                    fight = null;
+                    return;
+                }
+                if (fight != run.Fight)
+                {
+                    fight = run.Fight;
+                    last = Intent.Idle;
+                    clock = 0f;
+                }
+                clock = Mathf.Min(clock + dt * Data.Balance.TicksPerSecond, 2f);
+                while (clock >= 1f)
+                {
+                    clock -= 1f;
+                    last = ScriptedPilot.Next(fight, c.Player, last);
+                    c.SendInput(last);
+                }
             };
         }
 
@@ -185,7 +248,13 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(0, session.Net.Desyncs);
             Assert.AreEqual(players, r.PlayerCount);
             Assert.That(r.Log.Select(l => l.Command.Player).Distinct().Count(), Is.EqualTo(players), "everyone played");
-            Assert.IsTrue(r.Players.All(p => p.Autopilot), "every hero on autopilot (the screen's and the bots')");
+            // The host's bot hero is on autopilot; the clients' heroes went by their inputs, which the host's log keeps.
+            Assert.IsTrue(r.Players[0].Autopilot, "the host's bot asked for autopilot");
+            for (int p = 1; p < players; p++)
+            {
+                Assert.IsFalse(r.Players[p].Autopilot, "player " + p + " steered");
+                Assert.IsTrue(r.Log.Any(l => l.Command.Player == p && l.Command.Type == CommandType.Intent), "player " + p + "'s inputs are in the log");
+            }
             Assert.IsTrue(_router.End.BackToLobbyButton.IsVisible());
 
             _router.End.BackToLobbyButton.onClick.Invoke();
@@ -300,7 +369,8 @@ namespace ToyLine.Game.Tests
             yield return Until(() => run.Phase == Phase.Battle, 20f, "fight");
             Assert.IsFalse(Round.Hud.ContinueButton.IsVisible(), "no Continue during the fight");
             yield return Until(() => Round.Arena.Units == run.Fight.Fighters.Count, 5f, "the fighters on the client's table");
-            Assert.IsTrue(run.Players[1].Autopilot, "the client's hero is on autopilot");
+            Assert.IsFalse(run.Players[1].Autopilot, "the client steers its own hero (M1.5-A6)");
+            yield return Until(() => host.InputAck(1) > 0, 5f, "the host applies the client's inputs");
             yield return Until(() => run.Phase == Phase.Result, 60f, "the fight's result");
             yield return null;
             Assert.IsTrue(Round.Hud.ContinueButton.IsVisible());
@@ -311,6 +381,121 @@ namespace ToyLine.Game.Tests
             host.Vote(VoteKind.Continue, true);
             yield return Until(() => run.Round == 2 && run.Phase == Phase.Build, 5f, "round 2");
             Assert.AreEqual(0, session.Net.Desyncs, string.Join("\n", session.Net.Log));
+        }
+
+        // ---------------------------------------------------------------- the fight online (M1.5-A6)
+
+        /// <summary>The game joins a headless host; both Ready (the host's hero on autopilot); returns at the fight's go.</summary>
+        private IEnumerator ClientToTheFight(NetHost host, ulong seed)
+        {
+            yield return JoinAsClient(host, seed);
+            var session = _router.Session;
+            Assert.IsTrue(host.Send(Command.SetAutopilot(0, true)).Accepted);
+            Assert.IsTrue(host.Send(Command.SetReady(0, true)).Accepted);
+            Round.Hud.ReadyButton.onClick.Invoke();
+            _router.GameSpeed = 10f;
+            yield return Until(() => session.Run.Phase == Phase.Battle && !session.Run.Fight.InCountdown, 30f, "the fight's go on the client");
+            _router.GameSpeed = 1f;
+        }
+
+        [UnityTest]
+        public IEnumerator Client_At150ms_TheOwnHeroMovesOnTheFrameTheKeyIsRead()
+        {
+            // Plan A6: with 150 ms each way the own hero still moves on the frame of the key press (prediction).
+            _net = new LoopbackNetwork(new LinkConditions(150, 0, 0), 2);
+            AddKeyboard();
+            var host = HeadlessHost();
+            yield return ClientToTheFight(host, 12);
+            var session = (ClientSession)_router.Session;
+            var hero = session.Run.Fight.HeroOf(1);
+            Assert.IsFalse(hero.Ai, "the client steers its own hero");
+            yield return Until(() => Round.Hero.Steering && host.InputAck(1) > 0, 5f, "the host applies the client's inputs");
+            yield return new WaitForSecondsRealtime(0.3f);
+
+            int confirmed = hero.X;
+            float x0 = Round.Arena.UnitPoint(hero.Id).x;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.D));
+            int frames = 0;
+            while (Round.Hero.Current.MoveX != 1000)
+            {
+                if (++frames > 3) Assert.Fail("D was not read");
+                yield return null;
+            }
+            float pressed = Time.realtimeSinceStartup;
+            Assert.Greater(Round.Arena.UnitPoint(hero.Id).x, x0 + 100f, "the frame D is read the model walks right");
+            Assert.AreEqual(0, session.Run.IntentOf(1).MoveX, "while the host has not applied D yet");
+            Assert.Greater(session.InputsPending, 0);
+
+            yield return Until(() => session.Run.IntentOf(1).MoveX == 1000, 3f, "the host's steps bring D back");
+            Assert.GreaterOrEqual(Time.realtimeSinceStartup - pressed, 0.25f, "a round trip later");
+            yield return new WaitForSecondsRealtime(0.4f);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            yield return Until(() => Round.Hero.Current.MoveX == 0, 1f, "D let go");
+            float stop = Round.Arena.UnitPoint(hero.Id).x;
+            yield return Until(() => session.Run.IntentOf(1).MoveX == 0, 3f, "the host has the release");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.Greater(hero.X, confirmed + 500, "the hero walked");
+            // The host played the same inputs: the confirmed hero stops where the model stopped (a tick or so either way
+            // if the host ran dry of inputs once and repeated D).
+            Assert.Less(Mathf.Abs(hero.X - stop), 400f, "the prediction matched the host");
+            Assert.AreEqual(0, session.Net.Desyncs, string.Join("\n", session.Net.Log));
+            Assert.AreEqual(0, host.InputsDropped);
+        }
+
+        [UnityTest]
+        public IEnumerator Host_AClientWhoLeavesMidFight_TheAiTakesTheirHero()
+        {
+            var session = new HostSession(Data, _net.CreateEnd("host"), "Host");
+            _router.Begin(session);
+            var a = HeadlessClient("Ann");
+            yield return Until(() => a.State == ClientState.Lobby, 5f, "Ann in");
+            var b = HeadlessClient("Bob");
+            yield return Until(() => b.State == ClientState.Lobby, 5f, "Bob in");
+            a.SetLobbyReady(true);
+            b.SetLobbyReady(true);
+            yield return Until(() => session.CanStart, 5f, "ready");
+            session.StartRun(7);
+            yield return Until(() => _router.Active == Round && a.State == ClientState.Running && b.State == ClientState.Running, 5f, "round 1");
+            PilotOnClient(a);
+            PilotOnClient(b);
+            Assert.IsTrue(session.Send(Command.SetReady(0, true)).Accepted);
+            a.Send(Command.SetReady(1, true));
+            b.Send(Command.SetReady(2, true));
+            _router.GameSpeed = 10f;
+            yield return Until(() => session.Run.Phase == Phase.Battle && !session.Run.Fight.InCountdown && session.Net.InputAck(2) > 0, 30f, "Bob steers in the fight");
+            _router.GameSpeed = 1f;
+            var bob = session.Run.Fight.HeroOf(2);
+            Assert.IsFalse(bob.Ai, "Bob steers");
+            Assert.IsTrue(session.Run.Log.Any(l => l.Command.Player == 2 && l.Command.Type == CommandType.Intent), "Bob's inputs are in the log");
+
+            b.Leave();
+            yield return Until(() => session.Run.Players[2].Left, 5f, "Bob left");
+            Assert.IsTrue(bob.Ai, "the AI drives Bob's hero from the next tick");
+            yield return null;
+            var cards = Enumerable.Range(0, Round.FightHud.MatesShown).Select(i => Round.FightHud.MateText(i)).ToList();
+            CollectionAssert.Contains(cards, "Bob · " + Strings.Get("hud.left"), string.Join(", ", cards));
+            Assert.AreEqual(2, session.Voters);
+
+            // Ann plays the fight out with the host and agrees with it.
+            _router.GameSpeed = 10f;
+            yield return Until(() => a.Run.Phase == Phase.Result, 60f, "the fight's result on Ann's side");
+            _router.GameSpeed = 1f;
+            Assert.AreEqual(0, a.Desyncs, string.Join("\n", a.Log));
+            Assert.AreEqual(0, session.Net.Desyncs);
+        }
+
+        [UnityTest]
+        public IEnumerator Client_HostLeavesMidFight_ShowsHostLeft()
+        {
+            var host = HeadlessHost();
+            yield return ClientToTheFight(host, 10);
+            yield return Until(() => host.InputAck(1) > 0, 5f, "the client steers");
+            host.Close(null);
+            yield return Until(() => _router.Active == _router.Ended, 5f, "Host left screen");
+            Assert.AreEqual("Host left", _router.Ended.TitleText);
+            _router.Ended.MenuButton.onClick.Invoke();
+            yield return null;
+            Assert.AreSame(_router.Menu, _router.Active);
         }
 
         [UnityTest]

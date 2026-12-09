@@ -22,7 +22,7 @@ namespace ToyLine.Core.Net
         {
             typeof(Hello), typeof(Welcome), typeof(Reject), typeof(Bye), typeof(KeepAlive),
             typeof(LobbyState), typeof(LobbyReady), typeof(Start), typeof(BackToLobby),
-            typeof(Cmd), typeof(CmdResult), typeof(Step), typeof(Continue), typeof(Vote), typeof(VoteState), typeof(PlayerLeft),
+            typeof(Cmd), typeof(CmdResult), typeof(HeroInput), typeof(Step), typeof(Continue), typeof(Vote), typeof(VoteState), typeof(PlayerLeft),
             typeof(Checksum), typeof(ResyncRequest), typeof(Snapshot),
             typeof(Cursor), typeof(Ping),
         };
