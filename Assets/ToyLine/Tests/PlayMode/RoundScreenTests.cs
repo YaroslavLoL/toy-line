@@ -193,6 +193,41 @@ namespace ToyLine.Game.Tests
         }
 
         [UnityTest]
+        public IEnumerator BenchNamesSitUnderTheirBenches_FromTheFirstFrameOfANewSize()
+        {
+            // Labels over 3D places used to be put through the canvas's plane, which catches up with the camera only when
+            // it renders: the first frame after a resize put them a screen off (and the screenshots at 1280×800 read
+            // exactly that frame), and during the flight to the arena they trailed by a frame.
+            AssertTitleUnderBench(_width, _height);
+            int width = _width == 1920 ? 1280 : 1920, height = _width == 1920 ? 800 : 1080;
+            var other = new RenderTexture(width, height, 24);
+            Cam.targetTexture = other;
+            yield return null;
+            AssertTitleUnderBench(width, height);
+            Cam.targetTexture = _target;
+            yield return null;
+            AssertTitleUnderBench(_width, _height);
+            other.Release();
+            Object.Destroy(other);
+        }
+
+        /// <summary>"Your bench" is where it will be drawn: under its frames' middle, inside the view.</summary>
+        private void AssertTitleUnderBench(int width, int height)
+        {
+            Assert.AreEqual(width, Cam.pixelWidth);
+            Assert.AreEqual("Your bench", _screen.Bench.SeatTitle(0));
+            var title = _screen.Bench.TitleRect(0);
+            var space = ((RectTransform)title.parent).rect;
+            var at = title.anchoredPosition + new Vector2(0f, BenchView.TitleNudge);
+            var want = Cam.WorldToScreenPoint(_screen.Bench.TitlePoint(0));
+            float fx = (at.x - space.xMin) / space.width, fy = (at.y - space.yMin) / space.height;
+            Assert.AreEqual(want.x / width, fx, 0.005f, "across, at " + width + "x" + height);
+            Assert.AreEqual(want.y / height, fy, 0.005f, "up, at " + width + "x" + height);
+            Assert.That(fx, Is.InRange(0.05f, 0.95f));
+            Assert.That(fy, Is.InRange(0.005f, 0.5f));
+        }
+
+        [UnityTest]
         public IEnumerator RightClickPingsWithoutACommand()
         {
             int logged = Run.Log.Count;

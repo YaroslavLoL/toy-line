@@ -28,6 +28,8 @@ namespace ToyLine.Game
         }
 
         public string Text { get { return _label.text; } }
+        /// <summary>The tag itself (tests: where it is drawn).</summary>
+        public RectTransform Rect { get { return _root; } }
 
         public bool Visible
         {

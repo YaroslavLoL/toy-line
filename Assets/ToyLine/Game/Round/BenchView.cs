@@ -107,6 +107,15 @@ namespace ToyLine.Game
         /// <summary>The player at a seat, or −1 for a free seat.</summary>
         public int SeatPlayer(int seat) { return _seats[seat].Player; }
         public string SeatTitle(int seat) { return _seats[seat].Title.Text; }
+        /// <summary>A seat's name tag (tests).</summary>
+        public RectTransform TitleRect(int seat) { return _seats[seat].Title.Rect; }
+
+        /// <summary>The table point a seat's name hangs from: under the middle of its frames, at the bench's front edge.</summary>
+        public Vector3 TitlePoint(int seat) { return new Vector3(_world.FramesCenter(seat), 0f, LabelFront); }
+
+        /// <summary>The names hang this far down from where they point, in reference pixels.</summary>
+        public const float TitleNudge = 4f;
+        private const float LabelFront = -0.08f;
 
         /// <summary>The seat that shows <paramref name="player"/>'s bench, or −1.</summary>
         public int SeatOf(int player)
@@ -223,15 +232,14 @@ namespace ToyLine.Game
         /// <summary>Names under the benches and the bin, over their 3D places (the camera may have moved).</summary>
         private void PlaceLabels()
         {
-            const float front = -0.08f;
             for (int s = 0; s < _seats.Length; s++)
             {
                 var seat = _seats[s];
-                seat.Title.Place(_camera, _ui, new Vector3(_world.FramesCenter(s), 0f, front), new Vector2(0f, -4f));
+                seat.Title.Place(_camera, _ui, TitlePoint(s), new Vector2(0f, -TitleNudge));
                 if (seat.Free != null && seat.Free.Visible)
                     seat.Free.Place(_camera, _ui, new Vector3(_world.SeatCenter(s), RoundWorld.BenchTop, _world.BenchZ));
             }
-            _binLabel.Place(_camera, _ui, new Vector3(_world.BinPoint.x, 0f, front), new Vector2(0f, -4f));
+            _binLabel.Place(_camera, _ui, new Vector3(_world.BinPoint.x, 0f, LabelFront), new Vector2(0f, -TitleNudge));
         }
 
         // ---------------------------------------------------------------- models

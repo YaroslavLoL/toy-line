@@ -276,13 +276,22 @@ namespace ToyLine.Game
         /// <summary>The screen point of a world point (pixels of the camera's target).</summary>
         public static Vector2 ScreenOf(Camera camera, Vector3 world) { return camera.WorldToScreenPoint(world); }
 
-        /// <summary>A world point in the local space of a UI rect (in the camera's canvas); false behind the camera.</summary>
+        /// <summary>
+        /// A world point in the local space of a UI rect that covers the camera's whole view (the round screen's layers);
+        /// false behind the camera. Worked out from where the point falls on the screen and the rect's size, not through
+        /// the canvas's plane: a Screen Space – Camera canvas catches up with its camera only when it renders, so in a
+        /// frame where the camera moved (the flight to the arena) or the view changed size, the plane is still the last
+        /// frame's and a point put through it lands off by that much (a whole screen off right after a resize).
+        /// </summary>
         public static bool LocalOf(Camera camera, RectTransform rect, Vector3 world, out Vector2 local)
         {
             local = Vector2.zero;
             var screen = camera.WorldToScreenPoint(world);
             if (screen.z <= 0f) return false;
-            return RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, screen, camera, out local);
+            var view = camera.pixelRect;
+            var r = rect.rect;
+            local = new Vector2(r.xMin + (screen.x - view.x) / view.width * r.width, r.yMin + (screen.y - view.y) / view.height * r.height);
+            return true;
         }
 
         // ---------------------------------------------------------------- outline under the pointer
