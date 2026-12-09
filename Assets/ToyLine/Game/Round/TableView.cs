@@ -285,6 +285,7 @@ namespace ToyLine.Game
                     To = at,
                     Hp = f.Hp,
                 };
+                tile.Root.At(Ui.Center, TileSize, Vector2.zero);
                 Place(view, at);
                 tile.SetHp(1f, f.Side == Side.Team ? Look.HpTeam : Look.HpEnemy);
                 _units.Add(view);
@@ -311,8 +312,15 @@ namespace ToyLine.Game
         private void Place(UnitView view, Vector2 point)
         {
             Vector2 local;
-            RoundWorld.LocalOf(_camera, Root, _world.ArenaPoint(point.x, point.y), out local);
-            view.Tile.Root.At(Ui.Center, TileSize, local);
+            // No answer for a frame (the camera just changed its target, as a screenshot does): the tile stays put
+            // rather than jumping to the middle of the screen.
+            if (RoundWorld.LocalOf(_camera, Root, _world.ArenaPoint(point.x, point.y), out local)) view.Tile.Root.At(Ui.Center, TileSize, local);
+        }
+
+        /// <summary>Where a fighter's tile is on screen, in pixels, for tests.</summary>
+        public Vector2 UnitScreenPoint(int fighterId)
+        {
+            return RectTransformUtility.WorldToScreenPoint(_camera, _units[fighterId].Tile.Root.position);
         }
 
         private void Float(UnitView view, string text, Color color)

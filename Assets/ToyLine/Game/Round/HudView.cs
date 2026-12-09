@@ -28,7 +28,7 @@ namespace ToyLine.Game
             _round = Ui.Label(row, "Round", "", Ui.H2 - 8f, TextAlignmentOptions.MidlineLeft).Size(210f, 80f);
             _springs = Ui.Label(row, "Springs", "", Ui.Body, TextAlignmentOptions.MidlineLeft, Look.Player).Size(190f, 80f);
             _status = Ui.Label(row, "Status", "", Ui.Body, TextAlignmentOptions.MidlineLeft).Size(250f, 80f);
-            _toys = Ui.Label(row, "Toys", "", Ui.Body, TextAlignmentOptions.MidlineLeft, Ui.TextDim).Size(150f, 80f);
+            _toys = Ui.Label(row, "Toys", "", Ui.Body, TextAlignmentOptions.MidlineLeft, Ui.TextDim).Size(200f, 80f);
             _synergy = Ui.Label(row, "Synergy", "", Ui.Small, TextAlignmentOptions.MidlineLeft, Ui.TextDim).Size(360f, 80f, flexibleWidth: 1f);
             ReadyButton = Ui.Button(row, "Ready", Strings.Get("hud.ready"), ready, new Vector2(230f, 64f), Ui.Primary);
             ContinueButton = Ui.Button(row, "Continue", Strings.Get("hud.continue"), next, new Vector2(230f, 64f), Ui.Primary);

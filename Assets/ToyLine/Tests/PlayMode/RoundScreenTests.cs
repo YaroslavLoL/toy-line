@@ -256,6 +256,13 @@ namespace ToyLine.Game.Tests
             int before = fight.Tick;
             yield return new WaitForSeconds(0.5f);
             Assert.That(fight.Tick - before, Is.InRange(6, 14), "The fight runs at 20 ticks a second");
+            // Each tile is over its fighter on screen: at most a tick of movement behind it.
+            foreach (var f in fight.Fighters)
+            {
+                if (!_screen.Table.IsUnitVisible(f.Id)) continue;
+                var over = _screen.Table.ArenaCenter(f.X, f.Y, Cam);
+                Assert.Less(Vector2.Distance(over, _screen.Table.UnitScreenPoint(f.Id)), 0.03f * _width, "Fighter " + f.Id + "'s tile on screen");
+            }
             StringAssert.StartsWith(fight.InCountdown ? "Get ready" : "Fight", _screen.Hud.StatusText);
 
             _router.GameSpeed = 20f;
