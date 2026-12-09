@@ -94,12 +94,33 @@ namespace ToyLine.Game.Tests
 
         private static IEnumerator Until(Func<bool> done, float seconds, string what)
         {
+            return Until(done, seconds, () => what);
+        }
+
+        /// <summary>As above; <paramref name="what"/> is asked on a time-out, to say how things stood.</summary>
+        private static IEnumerator Until(Func<bool> done, float seconds, Func<string> what)
+        {
             float end = Time.realtimeSinceStartup + seconds;
             while (!done())
             {
-                if (Time.realtimeSinceStartup > end) Assert.Fail("Timed out: " + what);
+                if (Time.realtimeSinceStartup > end) Assert.Fail("Timed out: " + what());
                 yield return null;
             }
+        }
+
+        /// <summary>How a client's hero stands, here and on the host (for a time-out's message).</summary>
+        private string HeroState(ClientSession session, NetHost host)
+        {
+            var run = session.Run;
+            var hero = run.Fight != null ? run.Fight.HeroOf(1) : null;
+            var hostHero = host.Run.Fight != null ? host.Run.Fight.HeroOf(1) : null;
+            return "client " + run.Phase + " tick " + (run.Fight != null ? run.Fight.Tick : -1) + " over " + (run.Fight != null && run.Fight.IsOver)
+                + " hero " + (hero == null ? "none" : hero.X + "," + hero.Y + " standing " + hero.Standing + " ai " + hero.Ai)
+                + " intent mx " + run.IntentOf(1).MoveX + "; inputs sent " + session.InputTick + " pending " + session.InputsPending
+                + " ack " + session.Net.InputAck + " steering " + Round.Hero.Steering + "; host " + host.Run.Phase
+                + " tick " + (host.Run.Fight != null ? host.Run.Fight.Tick : -1) + " hero " + (hostHero == null ? "none" : hostHero.X + "," + hostHero.Y + " standing " + hostHero.Standing)
+                + " intent mx " + host.Run.IntentOf(1).MoveX + " ack " + host.InputAck(1) + " queued " + host.InputsQueued(1)
+                + " dropped " + host.InputsDropped + " starved " + host.InputsStarved;
         }
 
         /// <summary>
@@ -426,13 +447,13 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(0, session.Run.IntentOf(1).MoveX, "while the host has not applied D yet");
             Assert.Greater(session.InputsPending, 0);
 
-            yield return Until(() => session.Run.IntentOf(1).MoveX == 1000, 3f, "the host's steps bring D back");
+            yield return Until(() => session.Run.IntentOf(1).MoveX == 1000, 3f, () => "the host's steps bring D back: " + HeroState(session, host));
             Assert.GreaterOrEqual(Time.realtimeSinceStartup - pressed, 0.25f, "a round trip later");
             yield return new WaitForSecondsRealtime(0.4f);
             InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
-            yield return Until(() => Round.Hero.Current.MoveX == 0, 1f, "D let go");
+            yield return Until(() => Round.Hero.Current.MoveX == 0, 1f, () => "D let go: " + HeroState(session, host));
             float stop = Round.Arena.UnitPoint(hero.Id).x;
-            yield return Until(() => session.Run.IntentOf(1).MoveX == 0, 3f, "the host has the release");
+            yield return Until(() => session.Run.IntentOf(1).MoveX == 0, 3f, () => "the host has the release: " + HeroState(session, host));
             yield return new WaitForSecondsRealtime(0.3f);
             Assert.Greater(hero.X, confirmed + 500, "the hero walked");
             // The host played the same inputs: the confirmed hero stops where the model stopped (a tick or so either way
