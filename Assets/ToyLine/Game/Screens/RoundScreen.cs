@@ -61,7 +61,7 @@ namespace ToyLine.Game
             Hover = new HoverView(root, World);
             FightHud = new FightHud(root, cfg.MaxPlayers);
             Hud = new HudView(root, ToggleReady, Next, () => Router.TogglePause());
-            Cursors = new CursorsView(root);
+            Cursors = new CursorsView(root, World, Bench, camera);
             Hand = new HandView(root, World);
             Builder = new BuildInput(this);
             Hero = new HeroControl(World);
@@ -102,6 +102,7 @@ namespace ToyLine.Game
             else FightFrame(run, dt);
             PrimaryButton = run.Phase == Phase.Build ? Hud.ReadyButton : Hud.ContinueButton;
             Hand.Tick(Time.unscaledDeltaTime);
+            Cursors.TickPings(Time.unscaledDeltaTime);
         }
 
         /// <summary>
@@ -131,7 +132,11 @@ namespace ToyLine.Game
                 else Hand.Shake();
             }
             ToyLine.Core.Net.Ping ping;
-            while (Session.TakePing(out ping)) Hand.Ping(FromReference(new Vector2(ping.X, ping.Y)), Look.PlayerColor(ping.Player));
+            while (Session.TakePing(out ping))
+            {
+                Vector3 at;
+                if (Cursors.PointOf(new TablePoint { Bench = ping.Bench, X = ping.X, Y = ping.Y }, out at)) Cursors.Ping(at, Look.PlayerColor(ping.Player));
+            }
         }
 
         // ---------------------------------------------------------------- Build
@@ -163,14 +168,16 @@ namespace ToyLine.Game
                 Hand.Show(local, Router.Canvas.worldCamera.ScreenPointToRay(pointer), hand, lifted ? moving.Parts : null, toyAt);
                 if (Router.MenuOpen) Hover.Hide();
                 else Hover.Show(Builder.TargetAt(pointer), this, run, local, Hand.Color);
-                Session.SendCursor(ToReference(local), hand);
+                TablePoint at;
+                Vector3 point;
+                if (TableAt(pointer, out at, out point)) Session.SendCursor(at, hand);
             }
             else
             {
                 Hand.Hide();
                 Hover.Hide();
             }
-            if (Session.Online) Cursors.Show(Session.Cursors, run, Session, FromReference, Time.unscaledDeltaTime);
+            if (Session.Online) Cursors.Show(Session.Cursors, run, Session, Time.unscaledDeltaTime);
         }
 
         /// <summary>Feeds the mouse to <see cref="BuildInput"/> (not while the online menu is open). False when there is no mouse.</summary>
@@ -187,11 +194,13 @@ namespace ToyLine.Game
             return true;
         }
 
-        /// <summary>Right click: a "!" here for everyone, on whatever is under the pointer (a part, a toy or the table).</summary>
+        /// <summary>Right click: a ring and a "!" on the table here for everyone, on whatever is under the pointer (a part, a toy or the table).</summary>
         public void Ping(Vector2 screen)
         {
-            var local = ToLocal(screen);
-            Hand.Ping(local);
+            TablePoint at;
+            Vector3 point;
+            if (!TableAt(screen, out at, out point)) return;
+            Cursors.Ping(point, Hand.Color);
             var camera = Router.Canvas.worldCamera;
             var target = PingTarget.Cell;
             int id = -1;
@@ -208,7 +217,24 @@ namespace ToyLine.Game
                 target = PingTarget.Toy;
                 id = toy;
             }
-            Session.SendPing(target, id, ToReference(local));
+            Session.SendPing(target, id, at);
+        }
+
+        /// <summary>
+        /// Where a screen point's ray meets the table (at <see cref="RoundWorld.CursorHeight"/>), and that point in the
+        /// table coordinates every machine agrees on (<see cref="TablePoint"/>).
+        /// </summary>
+        public bool TableAt(Vector2 screen, out TablePoint at, out Vector3 point)
+        {
+            at = default(TablePoint);
+            var camera = Router.Canvas.worldCamera;
+            if (camera == null || !RoundWorld.OnPlane(camera.ScreenPointToRay(screen), RoundWorld.CursorHeight, out point))
+            {
+                point = Vector3.zero;
+                return false;
+            }
+            at = World.ToTable(point, Bench.SeatPlayer);
+            return true;
         }
 
         private Vector2 ToLocal(Vector2 screen)
@@ -216,19 +242,6 @@ namespace ToyLine.Game
             Vector2 local;
             RectTransformUtility.ScreenPointToLocalPointInRectangle(Root, screen, Router.Canvas.worldCamera, out local);
             return local;
-        }
-
-        /// <summary>Local units of this screen → reference units (1920×1080, origin bottom-left), the same on every machine.</summary>
-        public Vector2 ToReference(Vector2 local)
-        {
-            var r = Root.rect;
-            return new Vector2((local.x - r.xMin) / r.width * ScreenRouter.ReferenceResolution.x, (local.y - r.yMin) / r.height * ScreenRouter.ReferenceResolution.y);
-        }
-
-        public Vector2 FromReference(Vector2 reference)
-        {
-            var r = Root.rect;
-            return new Vector2(r.xMin + reference.x / ScreenRouter.ReferenceResolution.x * r.width, r.yMin + reference.y / ScreenRouter.ReferenceResolution.y * r.height);
         }
 
         private void ToggleReady()

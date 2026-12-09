@@ -158,15 +158,16 @@ namespace ToyLine.Core.Net
             if (State == ClientState.Running) Write(new Vote { Kind = kind, On = on }, true);
         }
 
-        public void SendCursor(int x, int y, string held, int stars)
+        /// <summary>Our pointer on the table (see <see cref="Cursor"/> for the coordinates).</summary>
+        public void SendCursor(int x, int y, string held, int stars, int bench = 0)
         {
-            if (State == ClientState.Running) Write(new Cursor { Player = Player, X = x, Y = y, Held = held, Stars = stars }, false);
+            if (State == ClientState.Running) Write(new Cursor { Player = Player, Bench = bench, X = x, Y = y, Held = held, Stars = stars }, false);
         }
 
-        public void SendPing(PingTarget target, int id, int x, int y)
+        public void SendPing(PingTarget target, int id, int x, int y, int bench = 0)
         {
             if (State != ClientState.Running) return;
-            var ping = new Ping { Player = Player, Target = target, Id = id, X = x, Y = y };
+            var ping = new Ping { Player = Player, Target = target, Id = id, Bench = bench, X = x, Y = y };
             if (Pinged != null) Pinged(ping);
             Write(ping, true);
         }

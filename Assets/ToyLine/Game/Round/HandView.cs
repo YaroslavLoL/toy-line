@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using ToyLine.Core;
 using TMPro;
 using UnityEngine;
@@ -9,32 +8,22 @@ namespace ToyLine.Game
     /// <summary>
     /// What follows the mouse in Build, in the player's colour: the cursor dot; the part in hand, hanging over the
     /// table just below and right of the pointer (its shadow shows where it is); the toy being moved, lifted over the
-    /// cell under the pointer; the shake when an action is refused; the "snatched!" cloud when a teammate took the
-    /// part first; and pings (right click: a "!" in the pinging player's colour for everyone; visual only).
+    /// cell under the pointer; the shake when an action is refused; and the "snatched!" cloud when a teammate took the
+    /// part first. Pings lie on the table (<see cref="CursorsView"/>).
     /// </summary>
     public sealed class HandView
     {
         public const float ShakeSeconds = 0.3f;
-        public const float PingSeconds = 2f;
         public const float CloudSeconds = 1.2f;
         /// <summary>How high the part in hand hangs over the table, and the toy being moved.</summary>
         public const float HoldHeight = 0.85f;
         public const float LiftHeight = 0.3f;
         private static readonly Vector3 HoldOffset = new Vector3(0.3f, 0f, -0.22f);
 
-        private sealed class Mark
-        {
-            public RectTransform Ring;
-            public TextMeshProUGUI Label;
-            public Color Color;
-            public float Age;
-        }
-
         private readonly Transform _models;
         private readonly RectTransform _root;
         private readonly Image _cursor;
         private readonly TextMeshProUGUI _cloud;
-        private readonly List<Mark> _pings = new List<Mark>();
         private GameObject _part;
         private PartStack _partStack;
         private GameObject _toy;
@@ -65,7 +54,6 @@ namespace ToyLine.Game
         public Color Color { get; set; }
 
         public bool IsShaking { get { return _shake > 0f; } }
-        public int Pings { get { return _pings.Count; } }
         public bool HoldsPart { get { return _part != null && _part.activeSelf; } }
         public bool MovesToy { get { return _toy != null && _toy.activeSelf; } }
         public bool ShowsSnatched { get { return _cloud.gameObject.activeSelf; } }
@@ -141,18 +129,6 @@ namespace ToyLine.Game
             Shake();
         }
 
-        public void Ping(Vector2 local) { Ping(local, Color); }
-
-        public void Ping(Vector2 local, Color color)
-        {
-            var ring = Ui.Panel(_root, "Ping", new Color(color.r, color.g, color.b, 0.6f)).rectTransform;
-            ring.At(new Vector2(0.5f, 0.5f), new Vector2(24f, 24f), local);
-            var label = Ui.Label(_root, "PingMark", "!", Ui.H1, TextAlignmentOptions.Center, color);
-            label.fontStyle = FontStyles.Bold;
-            label.rectTransform.At(new Vector2(0.5f, 0.5f), new Vector2(60f, 80f), local + new Vector2(0f, 46f));
-            _pings.Add(new Mark { Ring = ring, Label = label, Color = color });
-        }
-
         /// <summary>Real time, so effects look the same at any game speed.</summary>
         public void Tick(float unscaledDt)
         {
@@ -166,23 +142,6 @@ namespace ToyLine.Game
                     _cloudAge = -1f;
                     _cloud.gameObject.SetActive(false);
                 }
-            }
-            for (int i = _pings.Count - 1; i >= 0; i--)
-            {
-                var m = _pings[i];
-                m.Age += unscaledDt;
-                if (m.Age >= PingSeconds)
-                {
-                    Object.Destroy(m.Ring.gameObject);
-                    Object.Destroy(m.Label.gameObject);
-                    _pings.RemoveAt(i);
-                    continue;
-                }
-                float ring = Mathf.Repeat(m.Age, 0.6f) / 0.6f;
-                m.Ring.sizeDelta = Vector2.one * Mathf.Lerp(24f, 120f, ring);
-                m.Ring.GetComponent<Image>().color = new Color(m.Color.r, m.Color.g, m.Color.b, 0.6f * (1f - ring));
-                float fade = m.Age > PingSeconds - 0.4f ? (PingSeconds - m.Age) / 0.4f : 1f;
-                m.Label.alpha = fade;
             }
         }
     }

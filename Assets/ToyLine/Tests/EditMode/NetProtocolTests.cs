@@ -78,8 +78,9 @@ namespace ToyLine.Core.Tests
             yield return new Checksum { Round = 12, Battle = 1UL, State = ulong.MaxValue - 1 };
             yield return new ResyncRequest { Round = 4, Phase = Phase.Battle, Tick = 640 };
             yield return new Snapshot { State = "{\"round\":4,\"text\":\"a \\\"quoted\\\" value\"}" };
-            yield return new Cursor { Player = 1, X = 1919, Y = 0, Held = "saw", Stars = 3 };
-            yield return new Ping { Player = 2, Target = PingTarget.Toy, Id = 9, X = 4, Y = 5 };
+            yield return new Cursor { Player = 1, Bench = 2, X = 1919, Y = 0, Held = "saw", Stars = 3 };
+            yield return new Cursor { Player = 3, X = -4520, Y = 2650 };
+            yield return new Ping { Player = 2, Target = PingTarget.Toy, Id = 9, Bench = 3, X = 4, Y = 5 };
         }
 
         [Test]

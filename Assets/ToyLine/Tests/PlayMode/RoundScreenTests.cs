@@ -197,10 +197,10 @@ namespace ToyLine.Game.Tests
         {
             int logged = Run.Log.Count;
             _screen.Ping(_screen.Table.ArenaCenter(4000, 3000, Cam));
-            Assert.AreEqual(1, _screen.Hand.Pings);
+            Assert.AreEqual(1, _screen.Cursors.Pings, "A ring and a \"!\" on the table");
             Assert.AreEqual(logged, Run.Log.Count);
-            for (float t = 0f; t < HandView.PingSeconds + 0.2f; t += Time.unscaledDeltaTime) yield return null;
-            Assert.AreEqual(0, _screen.Hand.Pings, "The ping fades");
+            for (float t = 0f; t < CursorsView.PingSeconds + 0.2f; t += Time.unscaledDeltaTime) yield return null;
+            Assert.AreEqual(0, _screen.Cursors.Pings, "The ping fades");
         }
 
         [UnityTest]

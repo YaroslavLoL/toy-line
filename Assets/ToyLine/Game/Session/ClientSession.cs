@@ -250,8 +250,8 @@ namespace ToyLine.Game
         public override bool VotedContinue { get { return Votes != null && Votes.Continue != null && Votes.Continue.Contains(LocalPlayer); } }
         public override IReadOnlyDictionary<int, Cursor> Cursors { get { return Net.Cursors; } }
 
-        protected override void WriteCursor(int x, int y, string held, int stars) { Net.SendCursor(x, y, held, stars); }
-        protected override void WritePing(Ping ping) { Net.SendPing(ping.Target, ping.Id, ping.X, ping.Y); }
+        protected override void WriteCursor(TablePoint at, string held, int stars) { Net.SendCursor(at.X, at.Y, held, stars, at.Bench); }
+        protected override void WritePing(Ping ping) { Net.SendPing(ping.Target, ping.Id, ping.X, ping.Y, ping.Bench); }
 
         public override bool Ready
         {

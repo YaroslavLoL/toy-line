@@ -268,12 +268,16 @@ namespace ToyLine.Core.Net
     // ---------------------------------------------------------------- cosmetic (unreliable)
 
     /// <summary>
-    /// Any → host → all, 20 times a second: a player's cursor in reference canvas units (1920×1080) and the part in
-    /// their hand as they see it. Only for drawing.
+    /// Any → host → all, 20 times a second: where a player's pointer meets the table and the part in their hand as they
+    /// see it. Only for drawing. Table coordinates (M1.5-A6), the same on every screen whatever its size: <see cref="X"/>
+    /// across and <see cref="Y"/> away from the near edge, in thousandths of a table unit. Every machine seats its own
+    /// bench first, so a point over a bench is given from that bench's left end (<see cref="Bench"/>: 1 + its player);
+    /// <see cref="Bench"/> 0 is the shared table (belt, arena), from the table's middle.
     /// </summary>
     public sealed class Cursor : NetMessage
     {
         public int Player;
+        public int Bench;
         public int X;
         public int Y;
         public string Held;
@@ -287,13 +291,17 @@ namespace ToyLine.Core.Net
         Cell,
     }
 
-    /// <summary>Any → host → all: a "!" of the player's colour for 2 s over a belt part, a toy or a cell.</summary>
+    /// <summary>
+    /// Any → host → all: a ring and a "!" of the player's colour for 2 s on the table, at a belt part, a toy or a
+    /// spot; <see cref="Bench"/>, <see cref="X"/> and <see cref="Y"/> as in <see cref="Cursor"/>.
+    /// </summary>
     public sealed class Ping : NetMessage
     {
         public int Player;
         public PingTarget Target;
         /// <summary>The part's instance id or the toy's id.</summary>
         public int Id;
+        public int Bench;
         public int X;
         public int Y;
     }

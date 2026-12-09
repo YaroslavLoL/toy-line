@@ -144,7 +144,9 @@ namespace ToyLine.Game.Tests
                         if (c.State != ClientState.Running) continue;
                         var hand = c.Run.Players[c.Player].Hand;
                         float wave = Mathf.Sin((frame + 40 * c.Player) * 0.05f);
-                        c.SendCursor(260 + 420 * c.Player, (int)(420 + 140 * wave), hand.IsEmpty ? null : hand.Def.Id, hand.Stars);
+                        // Table coordinates: Bot 1 over its own bench, the others over the belt.
+                        if (c.Player == 1) c.SendCursor((int)(1600 + 500 * wave), 700, hand.IsEmpty ? null : hand.Def.Id, hand.Stars, 2);
+                        else c.SendCursor(-3600 + 2400 * (c.Player - 1), (int)(2300 + 250 * wave), hand.IsEmpty ? null : hand.Def.Id, hand.Stars);
                     }
                 };
                 _router.Lobby.StartButton.onClick.Invoke();

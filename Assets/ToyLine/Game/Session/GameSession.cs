@@ -173,28 +173,28 @@ namespace ToyLine.Game
         public virtual int Voters { get { return 1; } }
         public virtual bool VotedContinue { get { return false; } }
 
-        /// <summary>Other players' cursors, in reference canvas units (1920×1080).</summary>
+        /// <summary>Other players' cursors, in table coordinates (<see cref="TablePoint"/>).</summary>
         public virtual IReadOnlyDictionary<int, Cursor> Cursors { get { return NoCursors; } }
 
         private static readonly Dictionary<int, Cursor> NoCursors = new Dictionary<int, Cursor>();
 
-        /// <summary>Our cursor and what is in hand; sent at most every <see cref="CursorIntervalMs"/> (unreliable).</summary>
-        public void SendCursor(Vector2 reference, PartStack held)
+        /// <summary>Where our pointer meets the table, and what is in hand; sent at most every <see cref="CursorIntervalMs"/> (unreliable).</summary>
+        public void SendCursor(TablePoint at, PartStack held)
         {
             if (!Online) return;
             long now = NowMs;
             if (now - _lastCursor < CursorIntervalMs) return;
             _lastCursor = now;
-            WriteCursor(Mathf.RoundToInt(reference.x), Mathf.RoundToInt(reference.y), held.IsEmpty ? null : held.Def.Id, held.IsEmpty ? 0 : held.Stars);
+            WriteCursor(at, held.IsEmpty ? null : held.Def.Id, held.IsEmpty ? 0 : held.Stars);
         }
 
-        protected virtual void WriteCursor(int x, int y, string held, int stars) { }
+        protected virtual void WriteCursor(TablePoint at, string held, int stars) { }
 
-        /// <summary>A "!" for the others (cosmetic, not a Core command); the screen shows our own at once.</summary>
-        public void SendPing(PingTarget target, int id, Vector2 reference)
+        /// <summary>A ring and a "!" on the table for the others (cosmetic, not a Core command); the screen shows our own at once.</summary>
+        public void SendPing(PingTarget target, int id, TablePoint at)
         {
             if (!Online) return;
-            WritePing(new Ping { Player = LocalPlayer, Target = target, Id = id, X = Mathf.RoundToInt(reference.x), Y = Mathf.RoundToInt(reference.y) });
+            WritePing(new Ping { Player = LocalPlayer, Target = target, Id = id, Bench = at.Bench, X = at.X, Y = at.Y });
         }
 
         protected virtual void WritePing(Ping ping) { }

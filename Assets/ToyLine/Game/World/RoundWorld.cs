@@ -4,6 +4,19 @@ using UnityEngine;
 namespace ToyLine.Game
 {
     /// <summary>
+    /// A point on the table as every machine agrees on it (M1.5-A6), for cursors and pings: <see cref="X"/> across and
+    /// <see cref="Y"/> away from the near edge, in thousandths of a table unit. Each machine seats its own bench first, so
+    /// over a bench <see cref="Bench"/> is 1 + that bench's player and <see cref="X"/> runs from the bench's left end;
+    /// <see cref="Bench"/> 0 is the shared table (the belt, the arena) and <see cref="X"/> runs from the table's middle.
+    /// </summary>
+    public struct TablePoint
+    {
+        public int Bench;
+        public int X;
+        public int Y;
+    }
+
+    /// <summary>
     /// The round's table in 3D (M1.5-D3). Far to near: the arena (<see cref="ArenaWidth"/> table units wide, the team's
     /// start zone bluish, the enemy's reddish), the belt with its rollers and the hopper that holds the next part, then
     /// the benches along the players' edge (<see cref="BenchView"/> builds those). Sizes are table units; x runs to the
@@ -160,6 +173,7 @@ namespace ToyLine.Game
         }
 
         public float SeatCenter(int seat) { return _seatLeft[seat] + _seatWidth[seat] * 0.5f; }
+        public float SeatLeft(int seat) { return _seatLeft[seat]; }
 
         /// <summary>The middle of a seat's frame stands along x (its bench's name goes under it).</summary>
         public float FramesCenter(int seat) { return _seatLeft[seat] + (SeatPad + _frames * (JigSize + SeatPad)) * 0.5f; }
@@ -187,6 +201,63 @@ namespace ToyLine.Game
         public Bounds BinVolume
         {
             get { return new Bounds(BinPoint + new Vector3(0f, BinHeight * 0.7f, 0f), new Vector3(BinSize, BinHeight * 1.4f, BinSize)); }
+        }
+
+        // ---------------------------------------------------------------- table coordinates
+
+        /// <summary>Pointers meet the table, and the others' cursors lie on it, at this height: the belt's top, over the benches'.</summary>
+        public const float CursorHeight = BeltTop;
+
+        /// <summary>
+        /// The seat whose bench is under a table point (from the near edge to the belt, the gaps split between
+        /// neighbours), or −1 (the belt, the arena, beside the benches).
+        /// </summary>
+        public int SeatAt(Vector3 point)
+        {
+            if (point.z > BeltZ - BeltDepth * 0.5f) return -1;
+            for (int s = 0; s < _seatLeft.Length; s++)
+            {
+                float left = _seatLeft[s] - (s > 0 ? SeatGap * 0.5f : 0f);
+                float right = _seatLeft[s] + _seatWidth[s] + (s < _seatLeft.Length - 1 ? SeatGap * 0.5f : 0f);
+                if (point.x >= left && point.x < right) return s;
+            }
+            return -1;
+        }
+
+        /// <summary>A table point in <see cref="TablePoint"/> coordinates; <paramref name="seatPlayer"/> says whose bench a seat shows (−1: nobody's).</summary>
+        public TablePoint ToTable(Vector3 point, System.Func<int, int> seatPlayer)
+        {
+            int seat = SeatAt(point);
+            int player = seat >= 0 ? seatPlayer(seat) : -1;
+            var at = new TablePoint { Y = Mathf.RoundToInt(point.z * 1000f) };
+            if (player >= 0)
+            {
+                at.Bench = player + 1;
+                at.X = Mathf.RoundToInt((point.x - _seatLeft[seat]) * 1000f);
+            }
+            else
+            {
+                at.X = Mathf.RoundToInt(point.x * 1000f);
+            }
+            return at;
+        }
+
+        /// <summary>
+        /// Where <paramref name="at"/> is on this table, at <paramref name="height"/>; <paramref name="seatOf"/> says
+        /// where a player's bench is seated here (−1: nowhere, and the point is not shown).
+        /// </summary>
+        public bool FromTable(TablePoint at, float height, System.Func<int, int> seatOf, out Vector3 point)
+        {
+            point = Vector3.zero;
+            float x = at.X / 1000f;
+            if (at.Bench > 0)
+            {
+                int seat = seatOf(at.Bench - 1);
+                if (seat < 0 || seat >= _seatLeft.Length) return false;
+                x += _seatLeft[seat];
+            }
+            point = new Vector3(x, height, at.Y / 1000f);
+            return true;
         }
 
         // ---------------------------------------------------------------- picking

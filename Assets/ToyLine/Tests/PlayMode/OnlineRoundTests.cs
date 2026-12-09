@@ -221,7 +221,13 @@ namespace ToyLine.Game.Tests
             _pump.Each += (dt, now) =>
             {
                 cursorFrame++;
-                foreach (var c in clients) c.SendCursor(300 + 200 * c.Player, 500 + (cursorFrame % 50), c.Player == others ? "saw" : null, 2);
+                // Table coordinates: Bot 1 points at its own bench (from its left end), the others at the belt.
+                foreach (var c in clients)
+                {
+                    bool bench = c.Player == 1;
+                    c.SendCursor(bench ? 600 + cursorFrame % 50 : -3000 + 1500 * c.Player, bench ? 650 : 2300 + cursorFrame % 50,
+                        c.Player == others ? "saw" : null, 2, bench ? 2 : 0);
+                }
             };
             var hostBot = new BotDriver(BotRunner.Team("greedy", 4, 31)[0], 0, 31);
             session.Net.BeforeTick += () =>
@@ -243,6 +249,13 @@ namespace ToyLine.Game.Tests
                 Assert.AreEqual("Bot " + seat, Round.Bench.SeatTitle(seat));
             }
             StringAssert.Contains("Saw", Round.Cursors.HeldText(others));
+            Assert.IsNotNull(Round.Cursors.HeldModel(others), "the saw hangs over its cursor");
+            Vector3 mark;
+            Assert.IsTrue(Round.Cursors.Position(1, out mark));
+            Assert.AreEqual(Round.World.SeatLeft(Round.Bench.SeatOf(1)) + 0.62f, mark.x, 0.06f, "Bot 1's cursor is over Bot 1's bench, wherever it sits here");
+            Assert.AreEqual(0.65f, mark.z, 0.01f);
+            clients[0].SendPing(PingTarget.Cell, -1, 600, 650, 2);
+            yield return Until(() => Round.Cursors.Pings > 0, 5f, "Bot 1's ping on the table");
 
             _router.GameSpeed = 50f;
             float deadline = Time.realtimeSinceStartup + 240f;

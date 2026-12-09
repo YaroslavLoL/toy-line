@@ -169,15 +169,16 @@ namespace ToyLine.Core.Net
 
         public void Vote(VoteKind kind, bool on) { SetVote(HostPlayer, kind, on); }
 
-        public void SendCursor(int x, int y, string held, int stars)
+        /// <summary>The host player's pointer on the table (see <see cref="Cursor"/> for the coordinates).</summary>
+        public void SendCursor(int x, int y, string held, int stars, int bench = 0)
         {
-            var cursor = new Cursor { Player = HostPlayer, X = x, Y = y, Held = held, Stars = stars };
+            var cursor = new Cursor { Player = HostPlayer, Bench = bench, X = x, Y = y, Held = held, Stars = stars };
             Broadcast(cursor, false);
         }
 
-        public void SendPing(PingTarget target, int id, int x, int y)
+        public void SendPing(PingTarget target, int id, int x, int y, int bench = 0)
         {
-            var ping = new Ping { Player = HostPlayer, Target = target, Id = id, X = x, Y = y };
+            var ping = new Ping { Player = HostPlayer, Target = target, Id = id, Bench = bench, X = x, Y = y };
             if (Pinged != null) Pinged(ping);
             Broadcast(ping, true);
         }
