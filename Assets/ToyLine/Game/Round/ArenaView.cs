@@ -27,6 +27,7 @@ namespace ToyLine.Game
         public const float DeathSeconds = 0.9f;
         private const float SwingSeconds = 0.24f;
         private const float FloaterSeconds = 0.8f;
+        private const float FloaterStep = 30f;
         private const float TurnDegreesPerSecond = 720f;
         private static readonly Vector2 BarSize = new Vector2(54f, 7f);
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -79,7 +80,10 @@ namespace ToyLine.Game
         private sealed class Floater
         {
             public TextMeshProUGUI Label;
+            public int Unit;
             public Vector3 World;
+            /// <summary>Pixels above the fighter: a number shown while another over the same fighter is young goes above it.</summary>
+            public float Lift;
             public float Age;
         }
 
@@ -647,7 +651,10 @@ namespace ToyLine.Game
             var label = Ui.Label(_effects, "Floater", text, Ui.Body, TextAlignmentOptions.Center, color);
             label.fontStyle = FontStyles.Bold;
             label.rectTransform.At(Ui.Center, new Vector2(140f, 44f));
-            var f = new Floater { Label = label, World = v.Root.position + new Vector3(0f, v.Height + 0.25f, 0f) };
+            float lift = 0f;
+            foreach (var o in _floaters)
+                if (o.Unit == v.Id && o.Age < FloaterSeconds * 0.5f) lift = Mathf.Max(lift, o.Lift + FloaterStep);
+            var f = new Floater { Label = label, Unit = v.Id, Lift = Mathf.Min(lift, 3f * FloaterStep), World = v.Root.position + new Vector3(0f, v.Height + 0.25f, 0f) };
             _floaters.Add(f);
             PlaceFloater(f);
         }
@@ -656,7 +663,7 @@ namespace ToyLine.Game
         {
             Vector2 local;
             float k = f.Age / FloaterSeconds;
-            if (RoundWorld.LocalOf(_camera, _effects, f.World, out local)) f.Label.rectTransform.anchoredPosition = local + new Vector2(0f, 46f * k);
+            if (RoundWorld.LocalOf(_camera, _effects, f.World, out local)) f.Label.rectTransform.anchoredPosition = local + new Vector2(0f, f.Lift + 46f * k);
         }
 
         private void UpdateFloaters(float dt)

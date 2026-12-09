@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using ToyLine.Core;
@@ -15,7 +16,8 @@ namespace ToyLine.Game.Tests
     /// map with one wall (a ruler across the middle of the arena, in the hero's way) and ticked by the test at game
     /// speed 0, so every step is exact: the screen reads the keys each frame and sends the hero's intent, the test runs
     /// the ticks. Where round 1's army would take long to come close or to knock a hero down, the test moves a fighter
-    /// itself (said where it does). Every test runs at 1920×1080 and at 1280×800.
+    /// itself (said where it does); the wind-up tests keep the army on its start line, out of every tool's range, so
+    /// the army's pace does not decide them. Every test runs at 1920×1080 and at 1280×800.
     /// </summary>
     [TestFixture(1920, 1080)]
     [TestFixture(1280, 800)]
@@ -36,6 +38,7 @@ namespace ToyLine.Game.Tests
         private Mouse _mouse;
         private InputSettings.BackgroundBehavior _background;
         private InputSettings.EditorInputBehaviorInPlayMode _editorFocus;
+        private readonly Dictionary<int, Vector2Int> _armyAt = new Dictionary<int, Vector2Int>();
 
         public ArenaFightTests(int width, int height)
         {
@@ -52,6 +55,7 @@ namespace ToyLine.Game.Tests
         [UnitySetUp]
         public IEnumerator LoadMain()
         {
+            _armyAt.Clear();
             yield return SceneManager.LoadSceneAsync("Main", LoadSceneMode.Single);
             yield return null;
             _router = Object.FindAnyObjectByType<GameBoot>().Router;
@@ -115,9 +119,29 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(Strings.Get("fight.go"), _screen.FightHud.BigText);
         }
 
+        /// <summary><paramref name="n"/> ticks; an army held by <see cref="HoldArmy"/> is put back on its line before each.</summary>
         private void Ticks(int n)
         {
-            for (int i = 0; i < n; i++) Host.Tick();
+            for (int i = 0; i < n; i++)
+            {
+                foreach (var at in _armyAt)
+                {
+                    var f = Fight.Fighters[at.Key];
+                    f.X = at.Value.x;
+                    f.Y = at.Value.y;
+                }
+                Host.Tick();
+            }
+        }
+
+        /// <summary>
+        /// The test stands in for the enemies: they stay where they stand now (their start line, farther from the
+        /// heroes than any tool reaches), so a bot hero never breaks off a wind-up because an enemy came close.
+        /// </summary>
+        private void HoldArmy()
+        {
+            _armyAt.Clear();
+            foreach (var f in Fight.Fighters) if (f.Side == Side.Enemy) _armyAt[f.Id] = new Vector2Int(f.X, f.Y);
         }
 
         /// <summary>Holds exactly these keys (none: lets go of all) and waits for the screen to read them.</summary>
@@ -305,6 +329,7 @@ namespace ToyLine.Game.Tests
             var bot = Fight.HeroOf(1);
             Assert.IsFalse(me.Ai);
             Assert.IsTrue(bot.Ai, "Player 2 is a bot on autopilot");
+            HoldArmy();
             Assert.AreEqual(1, _screen.FightHud.MatesShown, "The teammate's card");
             StringAssert.StartsWith("Bot 2 · ", _screen.FightHud.MateText(0));
 
@@ -331,6 +356,7 @@ namespace ToyLine.Game.Tests
             yield return StartFight(2);
             var me = Fight.HeroOf(0);
             var bot = Fight.HeroOf(1);
+            HoldArmy();
             KnockDown(bot, me.X, me.Y - 800);
             Ticks(1);
             yield return null;
