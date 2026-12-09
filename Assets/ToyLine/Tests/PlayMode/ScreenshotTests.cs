@@ -146,6 +146,8 @@ namespace ToyLine.Game.Tests
                         float wave = Mathf.Sin((frame + 40 * c.Player) * 0.05f);
                         // Table coordinates: Bot 1 over its own bench, the others over the belt.
                         if (c.Player == 1) c.SendCursor((int)(1600 + 500 * wave), 700, hand.IsEmpty ? null : hand.Def.Id, hand.Stars, 2);
+                        // Player 3 shows a part in hand even between grabs, so the shot has one hanging over a cursor.
+                        else if (c.Player == 2 && hand.IsEmpty) c.SendCursor(-1200, (int)(2300 + 250 * wave), "saw", 2);
                         else c.SendCursor(-3600 + 2400 * (c.Player - 1), (int)(2300 + 250 * wave), hand.IsEmpty ? null : hand.Def.Id, hand.Stars);
                     }
                 };

@@ -9,8 +9,8 @@ namespace ToyLine.Game
 {
     /// <summary>
     /// The others' cursors in Build and everyone's pings, on the table itself (M1.5-A6, the former D5). A cursor is a
-    /// flat diamond in the player's colour where their pointer meets the table, their name beside it, and the part in
-    /// their hand hanging over it as a model (with its name under theirs). Positions arrive 20 times a second in table
+    /// flat diamond in the player's colour where their pointer meets the table, their name on a dark tag under it, and
+    /// the part in their hand hanging over it as a model (with the part's name on a second tag). Positions arrive 20 times a second in table
     /// coordinates (<see cref="TablePoint"/>), so every screen shows a cursor over the same belt part or frame whatever
     /// its size; each new one is reached over <see cref="InterpolateSeconds"/>, so the cursors glide instead of jumping.
     /// A ping is a ring spreading on the table with a "!" over it, for <see cref="PingSeconds"/>.
@@ -29,10 +29,11 @@ namespace ToyLine.Game
         private sealed class View
         {
             public Transform Mark;
-            public TextMeshProUGUI Name;
-            public TextMeshProUGUI Held;
+            public NameTag Name;
+            public NameTag Held;
             public GameObject Part;
             public PartStack PartStack;
+            public int Player;
             public Cursor Last;
             public Vector3 From;
             public Vector3 To;
@@ -85,7 +86,7 @@ namespace ToyLine.Game
         public string HeldText(int player)
         {
             View v;
-            return _views.TryGetValue(player, out v) && v.Shown && !v.PartStack.IsEmpty ? v.Held.text : "";
+            return _views.TryGetValue(player, out v) && v.Shown && !v.PartStack.IsEmpty ? v.Held.Text : "";
         }
 
         /// <summary>The model of the part a player's cursor holds, null for none (tests).</summary>
@@ -148,12 +149,8 @@ namespace ToyLine.Game
                 v.Part.transform.localPosition = at + new Vector3(0f, HoldOver + bob, 0f);
                 v.Part.transform.localRotation = Quaternion.Euler(0f, Mathf.Sin(Time.unscaledTime * 1.7f) * 12f, 0f);
             }
-            Vector2 local;
-            if (RoundWorld.LocalOf(_camera, _root, at, out local))
-            {
-                v.Name.rectTransform.anchoredPosition = local + new Vector2(124f, -16f);
-                v.Held.rectTransform.anchoredPosition = local + new Vector2(124f, -40f);
-            }
+            v.Name.Place(_camera, _root, at, new Vector2(0f, -12f));
+            v.Held.Place(_camera, _root, at, new Vector2(0f, -44f));
         }
 
         private static void Show(View v, bool on)
@@ -161,8 +158,8 @@ namespace ToyLine.Game
             if (v.Shown == on) return;
             v.Shown = on;
             v.Mark.gameObject.SetActive(on);
-            v.Name.gameObject.SetActive(on);
-            v.Held.gameObject.SetActive(on && !v.PartStack.IsEmpty);
+            v.Name.Visible = on;
+            v.Held.Visible = on && !v.PartStack.IsEmpty;
             if (v.Part != null) v.Part.SetActive(on);
         }
 
@@ -173,13 +170,14 @@ namespace ToyLine.Game
             v.PartStack = part;
             if (v.Part != null) Object.Destroy(v.Part);
             v.Part = null;
-            v.Held.gameObject.SetActive(v.Shown && !part.IsEmpty);
+            v.Held.Visible = v.Shown && !part.IsEmpty;
             if (part.IsEmpty) return;
             v.Part = ToyKit.Part(part, _models);
             v.Part.name = "Held";
             v.Part.transform.localScale = Vector3.one * BeltView.PartScale;
             v.Part.SetActive(v.Shown);
-            v.Held.SetIfChanged(Look.Part(part));
+            v.Held.Set(Look.Part(part), Look.PlayerColor(v.Player));
+            v.Held.Visible = v.Shown;
         }
 
         private View Create(int player, string name)
@@ -188,11 +186,10 @@ namespace ToyLine.Game
             var mark = ToyKit.Piece(_models, PrimitiveType.Cube, Vector3.zero, new Vector3(MarkSize, 0.012f, MarkSize), ToyKit.Mat(color, 0f, 0.3f), new Vector3(0f, 45f, 0f));
             mark.name = "Cursor " + (player + 1);
             mark.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            var label = Ui.Label(_root, "Name " + (player + 1), name, Ui.Small - 4f, TextAlignmentOptions.TopLeft, color);
-            label.rectTransform.At(new Vector2(0.5f, 0.5f), new Vector2(220f, 30f));
-            var held = Ui.Label(_root, "Held " + (player + 1), "", Ui.Small - 6f, TextAlignmentOptions.TopLeft, color);
-            held.rectTransform.At(new Vector2(0.5f, 0.5f), new Vector2(220f, 26f));
-            var v = new View { Mark = mark.transform, Name = label, Held = held, Shown = true };
+            var label = new NameTag(_root, "Name " + (player + 1), Ui.Small - 6f, true);
+            label.Set(name, color);
+            var held = new NameTag(_root, "Held " + (player + 1), Ui.Small - 8f, true);
+            var v = new View { Mark = mark.transform, Name = label, Held = held, Player = player, Shown = true };
             Show(v, false);
             return v;
         }
