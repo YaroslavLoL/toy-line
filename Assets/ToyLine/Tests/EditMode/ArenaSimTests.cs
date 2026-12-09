@@ -237,6 +237,24 @@ namespace ToyLine.Core.Tests
             Assert.Greater(hero.X, x);
         }
 
+        [Test]
+        public void ADashDoesNotGoThroughAThinWall()
+        {
+            // A ruler 400 thick: one dash step (561) from its edge would land past its middle.
+            var ruler = Box(7000, 4500, 400, 3000);
+            var sim = Sim(With(ruler), new[] { Hero(0, 6000, 4500) }, new[] { Dummy(14000, 8000) });
+            var hero = sim.HeroOf(0);
+            int stop = ruler.MinX - hero.Radius;
+            sim.Step(new[] { new Intent { MoveX = 1000, AimX = 9000, AimY = 4500, Dash = true } });
+            Assert.IsTrue(hero.Dashing);
+            for (int t = 0; t < A.DashTicks + 5; t++)
+            {
+                Assert.LessOrEqual(hero.X, stop, "tick " + t + ": the hero stays on its side of the wall");
+                sim.Step(new[] { new Intent { MoveX = 1000, AimX = 9000, AimY = 4500 } });
+            }
+            Assert.AreEqual(stop, hero.X, "it stops against the wall");
+        }
+
         // ---------------------------------------------------------------- downed heroes
 
         [Test]

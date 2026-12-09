@@ -53,7 +53,6 @@ bench.free_seat,Free seat
 slot.head,Head
 slot.body,Body
 slot.tool,Tool
-unit.boss,BOSS
 unit.hero,HERO
 end.victory,VICTORY
 end.defeat,DEFEAT
@@ -92,3 +91,15 @@ lobby.friend_in_game,{0} · in game
 presence.solo,Solo · Round {0}/{1}
 presence.lobby,In the lobby · {0}/{1} players
 presence.round,Round {0}/{1} · {2} players
+hud.hero_hp,{0}/{1}
+hud.dash,Dash (Space)
+hud.dash_ready,Dash ready (Space)
+hud.autopilot,Autopilot
+hud.down,Down · up in {0} s
+hud.left,Left
+hud.wind_hint,Hold E to wind up {0}
+hud.winding,Winding up {0}…
+fight.go,Fight!
+fight.won,Victory!
+fight.lost,Defeat
+fight.up,Up!

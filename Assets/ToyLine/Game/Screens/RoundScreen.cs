@@ -10,20 +10,31 @@ namespace ToyLine.Game
     /// The round, on a 3D table (M1.5-D3): the arena far away, the belt in the middle, the benches along the players'
     /// edge, the HUD over the top of the screen; the camera is aimed so the table fills the screen under the HUD at any
     /// aspect. Build: the mouse grabs, places, merges, swaps and scraps (parts, and toys dropped on the bin) through
-    /// <see cref="BuildInput"/>; the toys stand in their start formation; Space is Ready. The fight (M1.5-A4) is live: <see cref="TableView"/> shows
-    /// <see cref="RunSession.Fight"/> as it ticks, and the result waits for Continue. Until A5 gives the player their
-    /// hero to steer, the local hero is on autopilot (the AI drives it). The last fight of a run is shown too: the
-    /// screen holds until Continue, then the router shows the end screen. Online (M1-T6) the other benches are the
-    /// teammates', their cursors and pings show, Continue is a vote, and Esc opens a menu without pausing.
+    /// <see cref="BuildInput"/>; the toys stand in their start formation on the round's map (<see cref="ArenaView"/>
+    /// shows its obstacles); Space is Ready. The fight (M1.5-A5): the camera flies to the arena in
+    /// <see cref="FlightSeconds"/> (and back for the next Build), <see cref="ArenaView"/> shows
+    /// <see cref="RunSession.Fight"/> in 3D as it ticks, the player steers their hero (<see cref="HeroControl"/>) and
+    /// <see cref="FightHud"/> shows their hero, their teammates', the countdown and the result; the result waits for
+    /// Continue. Online the hero stays on autopilot until A6 brings steering over the network. The last fight of a run
+    /// is shown too: the screen holds until Continue, then the router shows the end screen. Online (M1-T6) the other
+    /// benches are the teammates', their cursors and pings show, Continue is a vote, and Esc opens a menu without pausing.
     /// </summary>
     public sealed class RoundScreen : GameScreen
     {
+        /// <summary>How long the camera takes to fly between the table and the arena (plan: 0.8 s).</summary>
+        public const float FlightSeconds = 0.8f;
+
         private ArenaSim _dismissed;
         private RunSession _pilotAskedIn;
+        /// <summary>0: the camera shows the whole table, 1: the arena.</summary>
+        private float _toArena;
 
         public RoundWorld World { get; private set; }
         public HudView Hud { get; private set; }
+        public FightHud FightHud { get; private set; }
         public TableView Table { get; private set; }
+        public ArenaView Arena { get; private set; }
+        public HeroControl Hero { get; private set; }
         public BeltView Belt { get; private set; }
         public BenchView Bench { get; private set; }
         public CursorsView Cursors { get; private set; }
@@ -43,21 +54,28 @@ namespace ToyLine.Game
             var cfg = Router.Data.Balance;
             var camera = Router.Canvas.worldCamera;
             World = new RoundWorld(Router.transform, cfg.Arena, cfg.Build.Frames, cfg.MaxPlayers);
-            Table = new TableView(root, World, camera);
+            Table = new TableView(World);
+            Arena = new ArenaView(root, World, camera);
             Belt = new BeltView(root, World, camera);
             Bench = new BenchView(root, World, camera, cfg.Build.Frames, cfg.MaxPlayers);
             Hover = new HoverView(root, World);
+            FightHud = new FightHud(root, cfg.MaxPlayers);
             Hud = new HudView(root, ToggleReady, Next, () => Router.TogglePause());
             Cursors = new CursorsView(root);
             Hand = new HandView(root, World);
             Builder = new BuildInput(this);
+            Hero = new HeroControl(World);
         }
+
+        /// <summary>Where the camera is between the table (0) and the arena (1).</summary>
+        public float ToArena { get { return _toArena; } }
 
         public override void OnShow()
         {
             _dismissed = null;
             World.Visible = true;
-            Table.ClearBattle();
+            Arena.ClearFight();
+            _toArena = Run != null && Run.Phase != Phase.Build ? 1f : 0f;
             Builder.Cancel();
             Hud.SetOnline(Session.Online);
             Hand.Color = Look.PlayerColor(Session.LocalPlayer);
@@ -70,13 +88,15 @@ namespace ToyLine.Game
             Hover.Hide();
             Cursors.Hide();
             Builder.Cancel();
+            FightHud.Hide();
+            Arena.ShowAim(false, 0, 0, Color.white);
             World.Visible = false;
         }
 
         public override void Tick(float dt)
         {
             var run = Run;
-            Aim();
+            Aim(run);
             Feedback();
             Autopilot(run);
             if (run.Phase == Phase.Build) BuildFrame();
@@ -86,26 +106,30 @@ namespace ToyLine.Game
         }
 
         /// <summary>
-        /// Keeps the table framed under the HUD: the HUD is <see cref="HudView.Height"/> reference pixels tall, scaled
+        /// Keeps the table framed under the HUD, or the arena between the HUD and the fight's cards, flying between the
+        /// two: the bars are <see cref="HudView.Height"/> and <see cref="FightHud.Height"/> reference pixels tall, scaled
         /// like the canvas (half by width, half by height, from 1920×1080).
         /// </summary>
-        private void Aim()
+        private void Aim(RunSession run)
         {
             var camera = Router.Canvas.worldCamera;
             if (camera == null) return;
             float w = camera.pixelWidth, h = camera.pixelHeight;
             if (w < 1f || h < 1f) return;
+            float target = run.Phase == Phase.Build ? 0f : 1f;
+            _toArena = Mathf.MoveTowards(_toArena, target, Time.unscaledDeltaTime / FlightSeconds);
             float scale = Mathf.Sqrt(w / ScreenRouter.ReferenceResolution.x * (h / ScreenRouter.ReferenceResolution.y));
-            World.Aim(camera, HudView.Height * scale / h);
+            World.Aim(camera, HudView.Height * scale / h, FightHud.Height * scale / h, _toArena);
         }
 
         /// <summary>
-        /// Until M1.5-A5 the player cannot steer their hero yet, so it goes on autopilot: asked for once per run, in
-        /// Build or a fight (online the answer comes with a step).
+        /// Online the player cannot steer their hero over the network until M1.5-A6, so it goes on autopilot there:
+        /// asked for once per run, in Build or a fight (the answer comes with a step). Solo the player steers.
         /// </summary>
         private void Autopilot(RunSession run)
         {
             int me = Session.LocalPlayer;
+            if (!Session.Online) return;
             if (_pilotAskedIn == run || run.IsOver || !GameClock.Ticks(run.Phase) || me >= run.PlayerCount) return;
             if (run.Players[me].Autopilot || Session.Send(Command.SetAutopilot(me, true)).Accepted) _pilotAskedIn = run;
         }
@@ -133,6 +157,10 @@ namespace ToyLine.Game
             bool hasPointer = ReadMouse(out pointer);
             if (!Router.MenuOpen && Input.Ready.WasPressedThisFrame()) ToggleReady();
 
+            Arena.ClearFight();
+            Arena.ShowMap(run.Map);
+            Arena.ShowAim(false, 0, 0, Color.white);
+            FightHud.Hide();
             Table.ShowToys(run, Builder.Dragging == BuildInput.DragKind.Toy ? Builder.DraggedToy : -1);
             Belt.Show(run, Mathf.Clamp01(Session.TickFraction), Session.Takes);
             Bench.Show(run, me, Session.NameOf);
@@ -234,9 +262,15 @@ namespace ToyLine.Game
             Builder.Cancel();
             if (run.Fight == null) return;
             Belt.Clear();
+            Table.HideToys();
             Bench.Show(run, Session.LocalPlayer, Session.NameOf);
-            Table.ShowFight(run, Session.TickFraction, dt);
+            Hero.Frame(run, Session, Input, Router.Canvas.worldCamera, Router.MenuOpen);
+            Arena.ShowMap(run.Fight.Layout);
+            Arena.ShowFight(run, Session.TickFraction, dt);
+            var aim = Hero.Current;
+            Arena.ShowAim(Hero.Steering && Hero.PointerAims, aim.AimX, aim.AimY, Look.PlayerColor(Session.LocalPlayer));
             Hud.ShowFight(run, Session);
+            FightHud.Show(run, Session);
         }
 
         /// <summary>

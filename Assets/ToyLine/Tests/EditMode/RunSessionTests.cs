@@ -403,6 +403,27 @@ namespace ToyLine.Core.Tests
         // ---------------------------------------------------------------- phases
 
         [Test]
+        public void TheRoundsMapIsKnownInBuild_AndTheFightIsOnIt()
+        {
+            var s = New(1);
+            s.Apply(Command.SetAutopilot(0, true));
+            for (int round = 1; round <= Config.Rounds && !s.IsOver; round++)
+            {
+                Assert.AreEqual(Phase.Build, s.Phase);
+                var map = s.Map;
+                Assert.AreSame(map, s.Map, "the same map all through Build");
+                Assert.AreEqual(Config.BossFor(round) != null, map.Boss, "a boss map on a boss round, round " + round);
+                FinishBuild(s);
+                Assert.AreSame(map, s.Fight.Layout, "the fight is on the map shown in Build, round " + round);
+                FinishFight(s);
+                if (s.Phase == Phase.Result) s.ContinueAfterBattle();
+            }
+            var seen = new System.Collections.Generic.HashSet<string>();
+            for (ulong seed = 1; seed <= 20; seed++) seen.Add(new RunSession(seed, 1, TestData.Rules).Map.Id);
+            Assert.Greater(seen.Count, 1, "the seed picks the map");
+        }
+
+        [Test]
         public void BuildEndsAfterItsTicksAndTheFightStarts()
         {
             var s = New(1);

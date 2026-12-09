@@ -12,7 +12,7 @@ namespace ToyLine.Game.Tests
 {
     /// <summary>
     /// M0-T8: the round screen. Mouse rules of Build through <see cref="BuildInput"/> at the screen points of the views,
-    /// one pass through a real (virtual) mouse, and the live fight (M1.5-A4). Build tests run at game speed 0, so the
+    /// one pass through a real (virtual) mouse, and the live fight in 3D (M1.5-A4, A5; steering is <see cref="ArenaFightTests"/>). Build tests run at game speed 0, so the
     /// belt holds still and only the parts a test puts there are on it. M1.5-D3: the table is 3D, points are picked
     /// through it, and every test runs at 1920×1080 and at 1280×800 (the camera renders into a texture of that size).
     /// </summary>
@@ -50,7 +50,7 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(_width, Cam.pixelWidth);
             Assert.AreSame(_screen, _router.Active);
             Assert.AreEqual(0, Run.BuildTick, "Game speed 0: the clock stands");
-            Assert.IsTrue(Run.Players[0].Autopilot, "Until A5 the screen puts the hero on autopilot");
+            Assert.IsFalse(Run.Players[0].Autopilot, "Solo, the player steers their hero (M1.5-A5)");
         }
 
         [TearDown]
@@ -248,22 +248,44 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 1f;
             yield return null;
             var fight = Run.Fight;
-            Assert.AreEqual(fight.Fighters.Count, _screen.Table.UnitTiles, "A tile per fighter");
+            Assert.AreEqual(fight.Fighters.Count, _screen.Arena.Units, "A model per fighter");
             Assert.AreEqual(0, _screen.Table.ToysShown, "Build models are hidden during the fight");
             Assert.IsFalse(_screen.Hud.ContinueButton.gameObject.activeSelf, "Continue only after the fight");
-            Assert.IsTrue(fight.HeroOf(0).Ai, "The hero is on autopilot");
+            Assert.IsFalse(fight.HeroOf(0).Ai, "The player steers the hero");
+            Assert.IsTrue(_screen.FightHud.Visible);
+            Assert.AreEqual("You", _screen.FightHud.HeroName);
+            Assert.IsTrue(_screen.Arena.HasHeroRing(fight.HeroOf(0).Id), "The hero stands on a ring in its player's colour");
+            Assert.AreSame(Run.Map, _screen.Arena.Map);
+            Assert.AreEqual(Run.Map.Obstacles.Count, _screen.Arena.Obstacles, "The map's obstacles stand on the mat");
 
             int before = fight.Tick;
             yield return new WaitForSeconds(0.5f);
             Assert.That(fight.Tick - before, Is.InRange(6, 14), "The fight runs at 20 ticks a second");
-            // Each tile is over its fighter on screen: at most a tick of movement behind it.
+            // Each model stands over its fighter on screen: at most a tick of movement behind it.
             foreach (var f in fight.Fighters)
             {
-                if (!_screen.Table.IsUnitVisible(f.Id)) continue;
-                var over = _screen.Table.ArenaCenter(f.X, f.Y, Cam);
-                Assert.Less(Vector2.Distance(over, _screen.Table.UnitScreenPoint(f.Id)), 0.03f * _width, "Fighter " + f.Id + "'s tile on screen");
+                if (!_screen.Arena.IsUnitVisible(f.Id)) continue;
+                var over = (Vector2)Cam.WorldToScreenPoint(_screen.World.ArenaPoint(f.X, f.Y) + new Vector3(0f, ArenaView.AimHeight, 0f));
+                Assert.Less(Vector2.Distance(over, _screen.Arena.UnitScreenPoint(f.Id)), 0.03f * _width, "Fighter " + f.Id + "'s model on screen");
             }
             StringAssert.StartsWith(fight.InCountdown ? "Get ready" : "Fight", _screen.Hud.StatusText);
+
+            // The camera has flown to the arena: the mat fills the screen between the HUD and the fight's cards.
+            yield return new WaitForSecondsRealtime(RoundScreen.FlightSeconds);
+            Assert.AreEqual(1f, _screen.ToArena, "The camera is on the arena");
+            float scale = Mathf.Sqrt(_width / 1920f * (_height / 1080f));
+            float hudBottom = _height - HudView.Height * scale, cardsTop = FightHud.Height * scale;
+            var a = Run.Config.Arena;
+            float left = float.MaxValue, right = float.MinValue;
+            foreach (var corner in new[] { new Vector2(0, 0), new Vector2(a.Width, 0), new Vector2(0, a.Depth), new Vector2(a.Width, a.Depth) })
+            {
+                var v = Cam.WorldToScreenPoint(_screen.World.ArenaPoint(corner.x, corner.y));
+                Assert.That(v.x, Is.InRange(0f, _width), "Arena corner " + corner + " across the screen");
+                Assert.That(v.y, Is.InRange(cardsTop, hudBottom), "Arena corner " + corner + " between the bars");
+                left = Mathf.Min(left, v.x);
+                right = Mathf.Max(right, v.x);
+            }
+            Assert.Greater(right - left, 0.85f * _width, "The arena fills the screen across");
 
             _router.GameSpeed = 20f;
             deadline = Time.realtimeSinceStartup + 30f;
@@ -271,17 +293,23 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(Phase.Result, Run.Phase);
             yield return null;
             foreach (var f in fight.Fighters)
-                if (f.Hp <= 0 && !f.Down) Assert.IsFalse(_screen.Table.IsUnitVisible(f.Id), "The fallen fell off the table");
+                if (f.Hp <= 0 && !f.Down) Assert.IsFalse(_screen.Arena.IsUnitVisible(f.Id), "The fallen fell off the table");
             Assert.IsTrue(_screen.Hud.ContinueButton.gameObject.activeSelf);
             StringAssert.StartsWith("Battle ", _screen.Hud.StatusText);
-            Assert.AreEqual(fight.Fighters.Count, _screen.Table.UnitTiles, "The result stays on the table");
+            Assert.AreEqual(fight.Fighters.Count, _screen.Arena.Units, "The result stays on the table");
+            Assert.AreEqual(Strings.Get(fight.Result.TeamWon ? "fight.won" : "fight.lost"), _screen.FightHud.BigText, "The banner");
 
+            _router.GameSpeed = 0f;
             _screen.Hud.ContinueButton.onClick.Invoke();
             yield return null;
             Assert.AreEqual(2, Run.Round);
             Assert.AreEqual(Phase.Build, Run.Phase);
-            Assert.AreEqual(0, _screen.Table.UnitTiles);
+            Assert.AreEqual(0, _screen.Arena.Units);
+            Assert.IsFalse(_screen.FightHud.Visible);
             Assert.AreEqual(1, _screen.Table.ToysShown, "The toy is back on the table for Build");
+            Assert.AreSame(Run.Map, _screen.Arena.Map, "Round 2's map is on the table in Build");
+            yield return new WaitForSecondsRealtime(RoundScreen.FlightSeconds + 0.1f);
+            Assert.AreEqual(0f, _screen.ToArena, "The camera is back over the whole table");
         }
 
         [UnityTest]

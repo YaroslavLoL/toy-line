@@ -147,8 +147,8 @@ namespace ToyLine.Game.Tests
         }
 
         /// <summary>
-        /// Pressing the primary button of each screen (Ready, Continue) walks a run to its end. Nothing is built, so the
-        /// hero is a bare key on autopilot and every fight is lost: the run ends in DEFEAT after as many rounds as there
+        /// Pressing the primary button of each screen (Ready, Continue) walks a run to its end. Nothing is built and no
+        /// key is pressed, so the hero is a bare key standing still and every fight is lost: the run ends in DEFEAT after as many rounds as there
         /// are springs. The fights play live, with no Continue; each result waits for Continue, and the last one leads
         /// to the end screen.
         /// </summary>
@@ -168,7 +168,7 @@ namespace ToyLine.Game.Tests
                 if (run.Phase == Phase.Battle)
                 {
                     fightFrames++;
-                    Assert.IsTrue(run.Players[0].Autopilot, "The local hero fights on autopilot");
+                    Assert.IsFalse(run.Players[0].Autopilot, "Solo, the player steers their hero (M1.5-A5)");
                     Assert.IsFalse(_router.Round.Hud.ContinueButton.gameObject.activeSelf, "No Continue while the fight is on");
                 }
                 else if (run.Phase == Phase.Result)

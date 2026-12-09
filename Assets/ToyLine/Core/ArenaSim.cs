@@ -225,6 +225,12 @@ namespace ToyLine.Core
     /// </summary>
     public sealed class ArenaSim
     {
+        /// <summary>
+        /// The longest step a body takes between obstacle checks, in mils. A walk is shorter; a dash is split. Every
+        /// obstacle is thicker than this past a body's edge (<see cref="ArenaCatalog"/> checks), so nothing goes through one.
+        /// </summary>
+        public const int MoveSubStep = 250;
+
         private readonly BalanceConfig _cfg;
         private readonly ArenaConfig _a;
         private readonly ArenaLayout _layout;
@@ -418,9 +424,19 @@ namespace ToyLine.Core
                 vy = (long)my * f.Speed / 1000;
             }
             if (vx == 0 && vy == 0) return;
-            f.X += (int)vx;
-            f.Y += (int)vy;
-            Resolve(f);
+            // In steps of at most MoveSubStep, each pushed out of the obstacles: one long step (a dash) could land past
+            // the middle of a thin wall and be pushed out on its far side.
+            int steps = (int)((IntMath.Sqrt(vx * vx + vy * vy) + MoveSubStep - 1) / MoveSubStep);
+            long doneX = 0, doneY = 0;
+            for (int s = 1; s <= steps; s++)
+            {
+                long tx = vx * s / steps, ty = vy * s / steps;
+                f.X += (int)(tx - doneX);
+                f.Y += (int)(ty - doneY);
+                doneX = tx;
+                doneY = ty;
+                Resolve(f);
+            }
         }
 
         /// <summary>Pushes a fighter out of every obstacle it overlaps and back inside the arena.</summary>

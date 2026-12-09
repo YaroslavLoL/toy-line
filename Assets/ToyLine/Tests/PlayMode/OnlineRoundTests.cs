@@ -299,7 +299,7 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 20f;
             yield return Until(() => run.Phase == Phase.Battle, 20f, "fight");
             Assert.IsFalse(Round.Hud.ContinueButton.IsVisible(), "no Continue during the fight");
-            yield return Until(() => Round.Table.UnitTiles == run.Fight.Fighters.Count, 5f, "the fighters on the client's table");
+            yield return Until(() => Round.Arena.Units == run.Fight.Fighters.Count, 5f, "the fighters on the client's table");
             Assert.IsTrue(run.Players[1].Autopilot, "the client's hero is on autopilot");
             yield return Until(() => run.Phase == Phase.Result, 60f, "the fight's result");
             yield return null;

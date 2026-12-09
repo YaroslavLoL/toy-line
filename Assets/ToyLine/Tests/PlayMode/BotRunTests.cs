@@ -60,7 +60,7 @@ namespace ToyLine.Game.Tests
         }
 
         /// <summary>
-        /// Every fight of a run is watched on the screen frame by frame: a tile for each fighter, each where its fighter
+        /// Every fight of a run is watched on the screen frame by frame: a model for each fighter, each where its fighter
         /// is, the fallen gone, and the result on the HUD.
         /// </summary>
         [UnityTest]
@@ -103,7 +103,7 @@ namespace ToyLine.Game.Tests
             Assert.AreEqual(expected.Round, run.Round);
             Assert.AreEqual(expected.Lives, run.Lives);
             Assert.AreEqual(expected.Log.Count, run.Log.Count);
-            Assert.IsTrue(run.Players[0].Autopilot, "The screen put the hero on autopilot");
+            Assert.IsTrue(run.Players[0].Autopilot, "The bot's hero fought on autopilot (solo, the screen leaves the hero to the player)");
             CollectionAssert.AreEqual(expected.History.Select(h => h.Won + "/" + h.BattleTicks + "/" + h.Toys).ToList(),
                 run.History.Select(h => h.Won + "/" + h.BattleTicks + "/" + h.Toys).ToList());
             Assert.AreEqual(run.History.Count, _battlesShown, "Every battle, the final one too, was shown and dismissed");
@@ -119,25 +119,25 @@ namespace ToyLine.Game.Tests
                 Assert.Less(Time.realtimeSinceStartup, deadline, "The fight of " + where + " did not finish");
                 yield return null;
                 if (run.Phase != Phase.Battle) break; // it ended this frame: the result is checked below
-                Assert.AreEqual(fight.Fighters.Count, round.Table.UnitTiles, "One tile per fighter, " + where);
+                Assert.AreEqual(fight.Fighters.Count, round.Arena.Units, "One model per fighter, " + where);
                 Assert.IsFalse(round.Hud.ContinueButton.gameObject.activeSelf, "No Continue during the fight");
-                CheckTiles(round, fight, where);
+                CheckModels(round, fight, where);
             }
             yield return null;
-            CheckTiles(round, fight, where);
+            CheckModels(round, fight, where);
             Assert.AreEqual(Strings.Get(fight.Result.TeamWon ? "hud.battle_won" : "hud.battle_lost"), round.Hud.StatusText, where);
             Assert.IsTrue(round.Hud.ContinueButton.gameObject.activeSelf, "Continue appears when the fight ends");
             _router.GameSpeed = GameSpeed;
         }
 
-        /// <summary>Every fighter still in it has its tile at its spot; the fallen are gone.</summary>
-        private static void CheckTiles(RoundScreen round, ArenaSim fight, string where)
+        /// <summary>Every fighter still in it has its model going to its spot; the fallen are gone.</summary>
+        private static void CheckModels(RoundScreen round, ArenaSim fight, string where)
         {
             foreach (var f in fight.Fighters)
             {
                 bool inIt = f.Hp > 0 || f.Down;
-                Assert.AreEqual(inIt, round.Table.IsUnitVisible(f.Id), "Fighter " + f.Id + " shown = still in, " + where);
-                if (inIt) Assert.AreEqual(new Vector2(f.X, f.Y), round.Table.UnitPoint(f.Id), "Fighter " + f.Id + " spot, " + where);
+                Assert.AreEqual(inIt, round.Arena.IsUnitVisible(f.Id), "Fighter " + f.Id + " shown = still in, " + where);
+                if (inIt) Assert.AreEqual(new Vector2(f.X, f.Y), round.Arena.UnitPoint(f.Id), "Fighter " + f.Id + " spot, " + where);
             }
         }
 
@@ -160,6 +160,8 @@ namespace ToyLine.Game.Tests
                 _run = host.Run;
                 _bot = bot;
                 _rng = new Rng(Rng.Derive(policySeed, host.LocalPlayer));
+                // As BotRunner.Play: the bot's hero fights on autopilot, asked for before the first tick.
+                if (!_sink.Send(Command.SetAutopilot(host.LocalPlayer, true)).Accepted) Rejected++;
                 host.BeforeTick += Act;
             }
 

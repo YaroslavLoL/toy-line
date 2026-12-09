@@ -57,8 +57,9 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 0f;
             yield return CaptureAll("2-build");
 
-            // The fight, a few seconds after the countdown.
+            // The fight, a few seconds after the countdown, the hero on autopilot (nobody holds the keys in batchmode).
             _router.GameSpeed = 20f;
+            Assert.IsTrue(_router.Session.Send(Command.SetAutopilot(0, true)).Accepted);
             _router.Round.Hud.ReadyButton.onClick.Invoke();
             float deadline = Time.realtimeSinceStartup + 20f;
             while (run.Phase == Phase.Build && Time.realtimeSinceStartup < deadline) yield return null;
@@ -68,7 +69,7 @@ namespace ToyLine.Game.Tests
             _router.GameSpeed = 2f;
             while (!fight.IsOver && fight.Tick < shot && Time.realtimeSinceStartup < deadline + 30f) yield return null;
             _router.GameSpeed = 0f;
-            yield return null; // the tiles catch up with the last tick
+            yield return new WaitForSecondsRealtime(RoundScreen.FlightSeconds); // the camera has flown to the arena
             yield return CaptureAll("3-battle");
 
             // The end: let the run lose its springs.

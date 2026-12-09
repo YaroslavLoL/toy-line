@@ -15,7 +15,7 @@ namespace ToyLine.Core.Tests
         /// `dotnet test` (Linux, .NET 8) and Unity EditMode (macOS, Mono); a different value means this runtime does not
         /// simulate like the others, and players on it could not play together.
         /// </summary>
-        public const ulong GoldenProbe = 11659511546499285088UL;
+        public const ulong GoldenProbe = 14411479447946842424UL;
 
         /// <summary><see cref="DataHash"/> of the three frozen fixtures.</summary>
         public const ulong GoldenFixturesHash = 5272289363206926980UL;

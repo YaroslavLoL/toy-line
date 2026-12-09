@@ -274,6 +274,9 @@ namespace ToyLine.Core
                 if (o.R <= 0 || o.W != 0 || o.D != 0) { e.Add(what + ": a round obstacle needs r > 0 and no w or d"); return; }
                 if (o.Look != ObstacleLook.Cup && o.Look != ObstacleLook.Spool) e.Add(what + ": not a round look");
             }
+            // A step of a moving body must not reach past the obstacle's middle (ArenaSim.MoveSubStep), or it is pushed out on the far side.
+            int half = o.Shape == ObstacleShape.Box ? Math.Min(o.W, o.D) / 2 : o.R;
+            if (half + cfg.UnitRadius <= ArenaSim.MoveSubStep) e.Add(what + ": too thin, a dash could pass through it");
             if (o.MinY < 0 || o.MaxY > cfg.Depth || o.MinX < 0 || o.MaxX > cfg.Width) { e.Add(what + ": outside the arena"); return; }
             if (o.MinX < cfg.TeamZone) e.Add(what + ": in the team's start zone");
             if (o.MaxX > cfg.Width - cfg.EnemyZone) e.Add(what + ": in the enemy's start zone");

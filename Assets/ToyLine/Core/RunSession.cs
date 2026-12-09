@@ -264,6 +264,26 @@ namespace ToyLine.Core
             return Formation.Lineup(_cfg.Arena, PlayerCount, _toys);
         }
 
+        /// <summary>
+        /// This round's map, known from the seed before the fight (the table shows its obstacles in Build): one of the
+        /// boss maps on a boss round, else one of the others.
+        /// </summary>
+        public ArenaLayout Map
+        {
+            get
+            {
+                if (_mapRound != Round || _map == null)
+                {
+                    _map = _rules.Arenas.For(Seed, Round, _cfg.BossFor(Round) != null);
+                    _mapRound = Round;
+                }
+                return _map;
+            }
+        }
+
+        private ArenaLayout _map;
+        private int _mapRound = -1;
+
         public BeltPart FindOnBelt(int instanceId)
         {
             foreach (var b in _belt) if (b.InstanceId == instanceId) return b;
@@ -544,7 +564,7 @@ namespace ToyLine.Core
         {
             var rng = new Rng(Rng.Derive(Seed, Round, ArmyStream));
             Army = ArmyGenerator.Generate(Round, PlayerCount, _cfg, _catalog, ref rng);
-            var map = _rules.Arenas.For(Seed, Round, Army.Boss != null);
+            var map = Map;
             var synergy = Synergy;
             var team = new List<ArenaUnit>();
             foreach (var spot in Lineup())

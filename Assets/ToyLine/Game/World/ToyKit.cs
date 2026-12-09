@@ -94,6 +94,27 @@ namespace ToyLine.Game
             return root;
         }
 
+        /// <summary>
+        /// The bare wind-up key (M1.5-A5): a player with no toy fights as this. A little tin body on a base in the
+        /// owner's colour, two dot eyes, a big brass key in its back.
+        /// </summary>
+        public static GameObject Key(Color baseColor, Transform parent)
+        {
+            var root = new GameObject("Wind-up Key");
+            var t = root.transform;
+            AddBase(t, baseColor);
+            var tin = Palette.Of(Family.Tin);
+            var brass = Mat(new Color32(214, 170, 72, 255), 0.7f, 0.6f);
+            Add(t, Shape.Capsule, V(0, BaseHeight + .26f, 0), V(.34f, .52f, .3f), tin.Main);
+            Add(t, Shape.Sphere, V(-.07f, BaseHeight + .38f, -.15f), V(.06f, .06f, .03f), Palette.Dark);
+            Add(t, Shape.Sphere, V(.07f, BaseHeight + .38f, -.15f), V(.06f, .06f, .03f), Palette.Dark);
+            Add(t, Shape.Cylinder, V(0, BaseHeight + .3f, .2f), V(.06f, .14f, .06f), brass, V(90, 0, 0));
+            Add(t, Shape.Sphere, V(-.11f, BaseHeight + .3f, .3f), V(.18f, .14f, .05f), brass, V(0, 90, 0));
+            Add(t, Shape.Sphere, V(.11f, BaseHeight + .3f, .3f), V(.18f, .14f, .05f), brass, V(0, 90, 0));
+            t.SetParent(parent, false);
+            return root;
+        }
+
         /// <summary>Renderer bounds of a model and everything under it, in world space.</summary>
         public static Bounds Bounds(GameObject model)
         {

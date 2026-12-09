@@ -73,6 +73,22 @@ namespace ToyLine.Core.Tests
         }
 
         [Test]
+        public void AnObstacleIsThickEnoughThatADashCannotPassThrough()
+        {
+            // A body's edge to the obstacle's middle must be longer than one step of a move (ArenaSim.MoveSubStep).
+            // The shipped bodies (300) are wider than a step, so try small ones.
+            var small = TestData.NewRulesConfig().Arena;
+            small.UnitRadius = 100;
+            int thin = 2 * (ArenaSim.MoveSubStep - small.UnitRadius);
+            var boss = new ArenaLayout { Id = "boss", Boss = true };
+            var errors = ArenaCatalog.Validate(new[] { Map("test", Box(8000, 4500, thin, 3000, ObstacleLook.Ruler)), boss }, small);
+            Assert.IsTrue(errors.Any(e => e.Contains("too thin")), string.Join("; ", errors));
+            errors = ArenaCatalog.Validate(new[] { Map("test", Box(8000, 4500, thin + 2, 3000, ObstacleLook.Ruler)), boss }, small);
+            Assert.IsFalse(errors.Any(e => e.Contains("too thin")), string.Join("; ", errors));
+            Assert.Greater(Cfg.UnitRadius, ArenaSim.MoveSubStep, "the shipped bodies: no obstacle is too thin");
+        }
+
+        [Test]
         public void NoObstacleInAStartZone()
         {
             AssertError("team's start zone", Box(4600, 4500, 1000, 1000));

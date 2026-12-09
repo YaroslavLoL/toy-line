@@ -9,11 +9,20 @@ namespace ToyLine.Game
     {
         private readonly List<LobbyPlayer> _players;
 
-        public SoloSession(GameData data, ulong seed) : base(data)
+        public SoloSession(GameData data, ulong seed) : this(data, seed, 1, null)
         {
-            Host = new LocalHost(new RunSession(seed, 1, data.Rules));
-            _clock = new GameClock(Host, data.Balance.TicksPerSecond);
+        }
+
+        /// <summary>
+        /// Tests: a run of <paramref name="players"/> on this machine (the others are bots the test drives, named
+        /// "Bot 2".. in the HUD) with other <paramref name="rules"/> (null: the game's).
+        /// </summary>
+        public SoloSession(GameData data, ulong seed, int players, Rules rules) : base(data)
+        {
+            Host = new LocalHost(new RunSession(seed, players, rules ?? data.Rules));
+            _clock = new GameClock(Host, (rules ?? data.Rules).Balance.TicksPerSecond);
             _players = new List<LobbyPlayer> { new LobbyPlayer { Index = 0, Name = "You", Connected = true } };
+            for (int i = 1; i < players; i++) _players.Add(new LobbyPlayer { Index = i, Name = "Bot " + (i + 1), Connected = true });
         }
 
         private readonly GameClock _clock;

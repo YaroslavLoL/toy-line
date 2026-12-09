@@ -41,6 +41,9 @@ namespace ToyLine.Game
         private int _aimedWidth;
         private int _aimedHeight;
         private float _aimedTop = -1f;
+        private float _aimedBottom = -1f;
+        private Vector3 _tableView;
+        private Vector3 _arenaView;
 
         public RoundWorld(Transform parent, ArenaConfig arena, int frames, int seats)
         {
@@ -91,6 +94,12 @@ namespace ToyLine.Game
         public ArenaConfig Arena { get { return _arena; } }
         /// <summary>Table units per arena mil.</summary>
         public float PerMil { get { return _perMil; } }
+
+        /// <summary>
+        /// The scale of a toy on the arena (M1.5-A5): its base as wide as its body in the fight (arena.unitRadius), so
+        /// toys that touch on the table touch in the fight. The same in Build, so nothing changes size when the fight starts.
+        /// </summary>
+        public float ToyScale { get { return _arena.UnitRadius * _perMil / ToyKit.BaseRadius; } }
         /// <summary>Centre line of the benches' frames.</summary>
         public float BenchZ { get; private set; }
         public float BeltZ { get; private set; }
@@ -113,6 +122,17 @@ namespace ToyLine.Game
                 var max = new Vector3(right, 0.9f, ArenaFar + 0.1f);
                 var box = new Bounds();
                 box.SetMinMax(min, max);
+                return box;
+            }
+        }
+
+        /// <summary>What the camera shows in a fight: the arena mat and the toys on it.</summary>
+        public Bounds ArenaBox
+        {
+            get
+            {
+                var box = new Bounds();
+                box.SetMinMax(new Vector3(ArenaLeft - 0.1f, 0f, ArenaNear - 0.1f), new Vector3(-ArenaLeft + 0.1f, 0.8f, ArenaFar + 0.1f));
                 return box;
             }
         }
@@ -242,17 +262,29 @@ namespace ToyLine.Game
         // ---------------------------------------------------------------- camera
 
         /// <summary>
-        /// Fits <see cref="ViewBox"/> between the HUD (<paramref name="top"/>, a fraction of the screen's height) and
-        /// the bottom of the screen. Only re-aims when the screen's size or the HUD's share change.
+        /// Aims the camera between two views (M1.5-A5): the whole table (<see cref="ViewBox"/> under the HUD, for Build)
+        /// at <paramref name="toArena"/> 0, the arena (<see cref="ArenaBox"/> between the HUD and the fight's bottom bar,
+        /// <paramref name="bottom"/>) at 1; in between it flies, easing in and out. <paramref name="top"/> and
+        /// <paramref name="bottom"/> are fractions of the screen's height. Both views are solved again only when the
+        /// screen's size or the bars change.
         /// </summary>
-        public void Aim(Camera camera, float top)
+        public void Aim(Camera camera, float top, float bottom, float toArena)
         {
             if (camera == null) return;
-            if (camera.pixelWidth == _aimedWidth && camera.pixelHeight == _aimedHeight && Mathf.Abs(top - _aimedTop) < 0.0001f) return;
-            _aimedWidth = camera.pixelWidth;
-            _aimedHeight = camera.pixelHeight;
-            _aimedTop = top;
-            World3D.Fit(camera, ViewBox, top + 0.01f, 0.015f, 0.015f);
+            if (camera.pixelWidth != _aimedWidth || camera.pixelHeight != _aimedHeight || Mathf.Abs(top - _aimedTop) > 0.0001f || Mathf.Abs(bottom - _aimedBottom) > 0.0001f)
+            {
+                _aimedWidth = camera.pixelWidth;
+                _aimedHeight = camera.pixelHeight;
+                _aimedTop = top;
+                _aimedBottom = bottom;
+                World3D.Fit(camera, ViewBox, top + 0.01f, 0.015f, 0.015f);
+                _tableView = camera.transform.position;
+                World3D.Fit(camera, ArenaBox, top + 0.01f, bottom + 0.01f, 0.015f);
+                _arenaView = camera.transform.position;
+            }
+            float k = Mathf.Clamp01(toArena);
+            k = k * k * (3f - 2f * k);
+            camera.transform.SetPositionAndRotation(Vector3.Lerp(_tableView, _arenaView, k), Quaternion.Euler(World3D.Pitch, 0f, 0f));
         }
 
         // ---------------------------------------------------------------- scenery
