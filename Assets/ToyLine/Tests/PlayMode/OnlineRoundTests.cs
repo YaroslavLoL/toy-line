@@ -406,7 +406,11 @@ namespace ToyLine.Game.Tests
 
         // ---------------------------------------------------------------- the fight online (M1.5-A6)
 
-        /// <summary>The game joins a headless host; both Ready (the host's hero on autopilot); returns at the fight's go.</summary>
+        /// <summary>
+        /// The game joins a headless host; both Ready (the host's hero on autopilot); returns at the fight's go. Build
+        /// goes fast, the fight at 1×: inputs sent fast and still on their way when the speed drops would pile up in the
+        /// host's queue (an online game never changes speed).
+        /// </summary>
         private IEnumerator ClientToTheFight(NetHost host, ulong seed)
         {
             yield return JoinAsClient(host, seed);
@@ -415,52 +419,54 @@ namespace ToyLine.Game.Tests
             Assert.IsTrue(host.Send(Command.SetReady(0, true)).Accepted);
             Round.Hud.ReadyButton.onClick.Invoke();
             _router.GameSpeed = 10f;
-            yield return Until(() => session.Run.Phase == Phase.Battle && !session.Run.Fight.InCountdown, 30f, "the fight's go on the client");
+            yield return Until(() => host.Run.Phase == Phase.Battle, 30f, "the host's fight");
             _router.GameSpeed = 1f;
+            yield return Until(() => session.Run.Phase == Phase.Battle && !session.Run.Fight.InCountdown, 10f, "the fight's go on the client");
         }
 
         [UnityTest]
         public IEnumerator Client_At150ms_TheOwnHeroMovesOnTheFrameTheKeyIsRead()
         {
-            // Plan A6: with 150 ms each way the own hero still moves on the frame of the key press (prediction).
+            // Plan A6: with 150 ms each way the own hero still moves on the frame of the key press (prediction). Seed 10's
+            // first fight lasts about 8 s after the go; the hero walks left, away from the enemies.
             _net = new LoopbackNetwork(new LinkConditions(150, 0, 0), 2);
             AddKeyboard();
             var host = HeadlessHost();
-            yield return ClientToTheFight(host, 12);
+            yield return ClientToTheFight(host, 10);
             var session = (ClientSession)_router.Session;
             var hero = session.Run.Fight.HeroOf(1);
             Assert.IsFalse(hero.Ai, "the client steers its own hero");
-            yield return Until(() => Round.Hero.Steering && host.InputAck(1) > 0, 5f, "the host applies the client's inputs");
+            yield return Until(() => Round.Hero.Steering && host.InputAck(1) > 0, 5f, () => "the host applies the client's inputs: " + HeroState(session, host));
             yield return new WaitForSecondsRealtime(0.3f);
 
             int confirmed = hero.X;
             float x0 = Round.Arena.UnitPoint(hero.Id).x;
-            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.D));
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.A));
             int frames = 0;
-            while (Round.Hero.Current.MoveX != 1000)
+            while (Round.Hero.Current.MoveX != -1000)
             {
-                if (++frames > 3) Assert.Fail("D was not read");
+                if (++frames > 3) Assert.Fail("A was not read");
                 yield return null;
             }
             float pressed = Time.realtimeSinceStartup;
-            Assert.Greater(Round.Arena.UnitPoint(hero.Id).x, x0 + 100f, "the frame D is read the model walks right");
-            Assert.AreEqual(0, session.Run.IntentOf(1).MoveX, "while the host has not applied D yet");
+            Assert.Less(Round.Arena.UnitPoint(hero.Id).x, x0 - 100f, "the frame A is read the model walks left");
+            Assert.AreEqual(0, session.Run.IntentOf(1).MoveX, "while the host has not applied A yet");
             Assert.Greater(session.InputsPending, 0);
 
-            yield return Until(() => session.Run.IntentOf(1).MoveX == 1000, 3f, () => "the host's steps bring D back: " + HeroState(session, host));
+            yield return Until(() => session.Run.IntentOf(1).MoveX == -1000, 3f, () => "the host's steps bring A back: " + HeroState(session, host));
             Assert.GreaterOrEqual(Time.realtimeSinceStartup - pressed, 0.25f, "a round trip later");
-            yield return new WaitForSecondsRealtime(0.4f);
+            yield return new WaitForSecondsRealtime(0.2f);
             InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
-            yield return Until(() => Round.Hero.Current.MoveX == 0, 1f, () => "D let go: " + HeroState(session, host));
+            yield return Until(() => Round.Hero.Current.MoveX == 0, 1f, () => "A let go: " + HeroState(session, host));
             float stop = Round.Arena.UnitPoint(hero.Id).x;
             yield return Until(() => session.Run.IntentOf(1).MoveX == 0, 3f, () => "the host has the release: " + HeroState(session, host));
             yield return new WaitForSecondsRealtime(0.3f);
-            Assert.Greater(hero.X, confirmed + 500, "the hero walked");
+            Assert.Less(hero.X, confirmed - 500, "the hero walked");
             // The host played the same inputs: the confirmed hero stops where the model stopped (a tick or so either way
-            // if the host ran dry of inputs once and repeated D).
-            Assert.Less(Mathf.Abs(hero.X - stop), 400f, "the prediction matched the host");
+            // if the host ran dry of inputs once and repeated A).
+            Assert.Less(Mathf.Abs(hero.X - stop), 400f, "the prediction matched the host: " + HeroState(session, host));
             Assert.AreEqual(0, session.Net.Desyncs, string.Join("\n", session.Net.Log));
-            Assert.AreEqual(0, host.InputsDropped);
+            Assert.AreEqual(0, host.InputsDropped, HeroState(session, host));
         }
 
         [UnityTest]
@@ -509,7 +515,7 @@ namespace ToyLine.Game.Tests
         public IEnumerator Client_HostLeavesMidFight_ShowsHostLeft()
         {
             var host = HeadlessHost();
-            yield return ClientToTheFight(host, 10);
+            yield return ClientToTheFight(host, 13);
             yield return Until(() => host.InputAck(1) > 0, 5f, "the client steers");
             host.Close(null);
             yield return Until(() => _router.Active == _router.Ended, 5f, "Host left screen");
